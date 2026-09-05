@@ -1,0 +1,13 @@
+# Built ntfs-3g binaries and their dylib. Deliberately not tracked: they are
+# GPLv2 builds whose redistribution carries source obligations, they are
+# machine-specific (install_name_tool paths, ad-hoc code signatures), and they
+# are megabytes of binary in a repo of shell. docs/building-ntfs-3g.md is how
+# you get them.
+vendor/
+
+# Local runtime state: which mounts this machine made, and the receipt saying
+# this machine's driver passed its selftest. Both are per-machine facts and
+# neither means anything to anyone else.
+state/
+
+.DS_Store

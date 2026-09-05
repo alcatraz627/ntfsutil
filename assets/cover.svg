@@ -1,0 +1,15 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" width="128" height="128" role="img" aria-label="ntfsutil: a terminal prompt in pixel art">
+  <title>ntfsutil</title>
+
+  <!-- 8x8 grid of 8px cells. Frame, then screen, then the prompt glyphs. -->
+  <rect x="0" y="0" width="64" height="64" fill="#30363d"/>
+  <rect x="8" y="8" width="48" height="48" fill="#0d1117"/>
+
+  <!-- Chevron: three cells stepping out and back, a pixel '>' -->
+  <rect x="16" y="16" width="8" height="8" fill="#3fb950"/>
+  <rect x="24" y="24" width="8" height="8" fill="#3fb950"/>
+  <rect x="16" y="32" width="8" height="8" fill="#3fb950"/>
+
+  <!-- Cursor underscore -->
+  <rect x="32" y="40" width="16" height="8" fill="#c9d1d9"/>
+</svg>
