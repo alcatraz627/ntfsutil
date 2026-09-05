@@ -741,17 +741,22 @@ usage_unmount() { echo "Usage: ntfsutil unmount <identifier|mountpoint>|--all [-
 
 usage() {
   cat <<EOF
-${C_CYA}ntfsutil${C_RST} — mount external NTFS drives read-write (via a local ntfs-3g + FUSE-T build)
+${C_CYA}ntfsutil${C_RST}: mount external NTFS drives read-write on macOS, via a local ntfs-3g on FUSE-T
 
-${C_YEL}EVERYDAY${C_RST}
-  ntfsutil          what is connected, and what to type next
-  ntfsutil rw       mount the connected NTFS drive read-write
-  ntfsutil ro       mount it read-only
-  ntfsutil off      unmount it
-  ntfsutil selftest prove the driver on a throwaway image (no password)
+${C_YEL}FIRST RUN${C_RST}  once per machine, and again after any driver rebuild
+  1. build ntfs-3g into vendor/   $SELF_DIR/docs/building-ntfs-3g.md
+  2. ntfsutil selftest            proves the driver on a throwaway image.
+                                  No password, a few seconds.
+  3. ntfsutil rw                  mount. Asks for your sudo password.
 
-  These take no identifier. With one NTFS drive connected they resolve it;
-  with several they ask which.
+${C_YEL}EVERY TIME AFTER${C_RST}  plug the drive in, then
+     ntfsutil rw                  mount read-write ('ro' for read-only)
+     ntfsutil                     what is connected, and its current state
+     ntfsutil off                 unmount when you are done
+
+  None of these take a disk identifier. With one NTFS drive connected they
+  resolve it; with several they ask which. On a healthy mount the only
+  question you are asked is sudo's, which no wrapper can remove.
 
 ${C_YEL}FULL USAGE${C_RST}
   ntfsutil scan   [--json]
@@ -777,29 +782,27 @@ ${C_YEL}OPTIONS${C_RST}
   -f, --force      Answer yes to the prompt (required when there is no tty)
   --json           Machine-readable output for 'scan'/'status'
 
-${C_YEL}SAFETY MODEL${C_RST}
-  A write mount on real media needs the driver proven on this machine first.
-  'ntfsutil selftest' writes 8 MB through the driver onto a throwaway image,
-  unmounts, checks the volume, remounts and compares checksums, then leaves a
-  receipt keyed to the driver binary's hash. Rebuild the driver and the
-  receipt lapses. Until it holds, --rw on real media is refused rather than
-  warned about, because a warning you can only click past guarantees nothing.
-  Disk images are exempt, since that is where the proving happens.
+${C_YEL}IF IT STOPS${C_RST}  what each refusal means, and the fix
+  never been proven on this machine    ntfsutil selftest
+  driver binary has changed            you rebuilt it. ntfsutil selftest
+  already mounted by ntfsutil at ...   ntfsutil off, then try again
+  no driver at .../vendor/bin/ntfs-3g  build it, step 1 above
+  N open file handle(s)                close them, or add -f
+  is an internal disk / is not NTFS    wrong target. No override exists.
 
-  Other HARD refusals, none of them overridable: internal disk (mount and
-  unmount alike), filesystem isn't NTFS, driver binary missing, media
-  write-protected while asking for --rw.
+${C_YEL}WHY IT WORKS THAT WAY${C_RST}
+  A write mount to real media is refused until the selftest receipt holds,
+  rather than warned about, because at the moment of use a warning gives you
+  nothing to decide with. The receipt is keyed to the driver binary's hash,
+  so rebuilding lapses it on its own. Disk images are exempt, since that is
+  where the proving happens.
 
-  Anything left over prints and asks y/N. Nothing found means no question,
-  since the command was the intent. -f answers yes ahead of time. With no
-  tty the answer is no, so a script or an agent needs -f.
+  Read-only is the default, root is ntfs-3g's own requirement for a real
+  block device, and -f answers a y/N you would have been asked anyway. It
+  never overrides a refusal.
 
-${C_YEL}NOTES${C_RST}
-  --rw runs a self-built, unsigned ntfs-3g — not Apple-supported. Prefer --ro
-  (default) unless you actually need to write.
-  Mounting a real drive always needs root (ntfs-3g's own rule for external
-  FUSE, ro or rw alike) — 'mount' and, sometimes, 'unmount' will prompt for
-  your sudo password.
+  Full reasoning: $SELF_DIR/docs/safety-model.md
+  Everything else: $SELF_DIR/README.md
 EOF
 }
 
