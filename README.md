@@ -1,8 +1,8 @@
-<div align="center">
-  <img src="assets/cover.svg" alt="ntfsutil" width="128">
-</div>
+<p align="center">
+  <img src=".github/readme/banner.svg" alt="Ntfsutil banner: read-write NTFS on macOS, one command" width="100%">
+</p>
 
-<h1 align="center">ntfsutil</h1>
+<h1 align="center"><img src=".github/readme/favicon.svg" alt="" width="32" height="32"> ntfsutil</h1>
 
 <p align="center">
   Mount external NTFS drives read-write on macOS, in one command, without clicking past a warning.
@@ -16,6 +16,13 @@
 </p>
 
 ---
+
+<details>
+<summary>Riddle answer</summary>
+
+ntfsutil selftest: it writes 8 MB through your exact ntfs-3g binary onto a throwaway image, so proving the driver needs no password and never touches a real drive.
+
+</details>
 
 ## About
 
