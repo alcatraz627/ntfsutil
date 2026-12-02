@@ -10,6 +10,11 @@ Newest first. Versions match `VERSION` and the GitHub release tags.
   text fields.
 - Clicking the Dock icon with the window closed opens it again.
 - `AGENTS.md`, the setup guide for working on the repo.
+- Setup > "Show in Dock and app switcher", which takes effect at once.
+
+### Fixed
+- Setup's switches and the text size picker now carry their names for
+  VoiceOver.
 
 ## 1.2.0 (2026-12-03)
 

@@ -87,9 +87,27 @@ enum DockPresence {
         window.standardWindowButton(.documentIconButton)?.image = NSApp.applicationIconImage
     }
 
+    /// The owner's choice, from the app's settings: join the Dock and the app
+    /// switchers while a window is open. macOS ties the two together, so there
+    /// is no switcher-only mode. On unless switched off.
+    static let switcherKey = "appSwitcher"
+    static var showsInSwitcher: Bool {
+        get { UserDefaults.standard.object(forKey: switcherKey) as? Bool ?? true }
+        set { UserDefaults.standard.set(newValue, forKey: switcherKey); MainActor.assumeIsolated { apply() } }
+    }
+
+    /// Bring the Dock and switcher entry in line with the setting now, so the
+    /// toggle takes effect while the window that holds it is still open.
+    @MainActor
+    static func apply() {
+        let open = NSApp.windows.contains { $0.isVisible && $0.styleMask.contains(.titled) && !($0 is NSPanel) }
+        NSApp.setActivationPolicy(open && showsInSwitcher ? .regular : .accessory)
+        if open { NSApp.activate(ignoringOtherApps: true) }
+    }
+
     @MainActor
     static func windowOpened() {
-        NSApp.setActivationPolicy(.regular)
+        if showsInSwitcher { NSApp.setActivationPolicy(.regular) }
         NSApp.activate(ignoringOtherApps: true)
     }
 

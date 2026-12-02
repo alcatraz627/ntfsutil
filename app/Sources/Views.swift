@@ -301,7 +301,7 @@ struct MenuPanel: View {
             }
             Spacer()
             VStack(alignment: .trailing, spacing: sc(1)) {
-                Toggle("", isOn: Binding(get: { !co.paused }, set: { on in Task { await co.setPaused(!on) } }))
+                Toggle("Auto-mount", isOn: Binding(get: { !co.paused }, set: { on in Task { await co.setPaused(!on) } }))
                     .toggleStyle(.switch).controlSize(.mini).labelsHidden()
                 Text("Auto-mount").font(.kit(9)).foregroundStyle(.tertiary)
             }
@@ -621,6 +621,7 @@ struct SetupTab: View {
     let loginItemInstalled: Bool
     @ObservedObject private var scale = UIScale.shared
     @State private var copied = false
+    @AppStorage(DockPresence.switcherKey) private var showsInSwitcher = true
 
     var body: some View {
         Card(title: "This Mac", symbol: "desktopcomputer") {
@@ -679,7 +680,7 @@ struct SetupTab: View {
             HStack(alignment: .firstTextBaseline) {
                 rowText("Mount drives automatically", "When off, every drive is left read-only until you choose otherwise.")
                 Spacer(minLength: 8)
-                Toggle("", isOn: Binding(get: { !co.paused }, set: { on in Task { await co.setPaused(!on) } })).labelsHidden().toggleStyle(.switch).controlSize(.small)
+                Toggle("Mount drives automatically", isOn: Binding(get: { !co.paused }, set: { on in Task { await co.setPaused(!on) } })).labelsHidden().toggleStyle(.switch).controlSize(.small)
             }
             .padding(.horizontal, PT.rowH).padding(.vertical, PT.rowV)
             Hairline()
@@ -693,10 +694,18 @@ struct SetupTab: View {
             HStack(alignment: .firstTextBaseline) {
                 rowText("Text size", "Applies to this window and the menu.")
                 Spacer(minLength: 8)
-                Picker("", selection: $scale.size) {
+                Picker("Text size", selection: $scale.size) {
                     ForEach(UISize.allCases, id: \.self) { Text($0.title).tag($0) }
                 }
                 .labelsHidden().pickerStyle(.segmented).fixedSize()
+            }
+            .padding(.horizontal, PT.rowH).padding(.vertical, PT.rowV)
+            Hairline()
+            HStack(alignment: .firstTextBaseline) {
+                rowText("Show in Dock and app switcher", "While this window is open. macOS shows the two together.")
+                Spacer(minLength: 8)
+                Toggle("Show in Dock and app switcher", isOn: $showsInSwitcher).labelsHidden().toggleStyle(.switch).controlSize(.small)
+                    .onChange(of: showsInSwitcher) { DockPresence.apply() }
             }
             .padding(.horizontal, PT.rowH).padding(.vertical, PT.rowV)
         }
