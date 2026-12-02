@@ -1,0 +1,161 @@
+// Fixtures.swift
+// Made-up situations for drawing pictures of the app: one for every state a
+// drive or the Mac's setup can be in, including the ones that are hard to
+// cause on purpose (a pulled drive, a hibernated one, a failed self-test).
+//
+// `--snapshot out.png --fixture <name> --view <view>` draws the real views with
+// one of these and writes a PNG, in either appearance, without showing a
+// window or taking focus. Reading those images is how the UI is checked.
+
+import AppKit
+import SwiftUI
+
+@MainActor
+enum Snapshot {
+    static func write(fixture: String, view: String, dark: Bool, to out: String) -> Bool {
+        guard let co = Fixtures.make(fixture) else {
+            print("unknown fixture \(fixture). Try --list-fixtures")
+            return false
+        }
+        let state = ManagerState()
+        let content: AnyView
+        switch view {
+        // The hanging surfaces sit on a desktop-grey backdrop so their rounded edge and shadow line show.
+        case "menu": content = AnyView(MenuPanel(co: co).panelSurface().padding(14).background(Color.gray.opacity(0.35)))
+        case "hover": content = AnyView(HoverSummary(co: co).panelSurface().padding(14).background(Color.gray.opacity(0.35)))
+        case "activity": state.tab = .activity; content = AnyView(manager(co, state))
+        case "setup": state.tab = .setup; content = AnyView(manager(co, state))
+        default: state.tab = .drives; content = AnyView(manager(co, state))
+        }
+        let host = NSHostingView(rootView: content.background(Color(nsColor: .windowBackgroundColor)))
+        host.appearance = NSAppearance(named: dark ? .darkAqua : .aqua)
+        host.frame = NSRect(origin: .zero, size: host.fittingSize)
+        let win = NSWindow(contentRect: host.frame, styleMask: [.borderless], backing: .buffered, defer: false)
+        win.appearance = host.appearance
+        win.contentView = host
+        host.layoutSubtreeIfNeeded()
+        guard let rep = host.bitmapImageRepForCachingDisplay(in: host.bounds) else { return false }
+        host.cacheDisplay(in: host.bounds, to: rep)
+        guard let png = rep.representation(using: .png, properties: [:]) else { return false }
+        return (try? png.write(to: URL(fileURLWithPath: out))) != nil
+    }
+
+    /// The manager at its natural height for the content, so nothing is cut off in a picture.
+    private static func manager(_ co: Coordinator, _ state: ManagerState) -> some View {
+        VStack(alignment: .leading, spacing: 0) {
+            ManagerView(co: co, state: state, installCommand: "bash ~/Code/Personal/ntfsutil/ntfsutil.sh install-helper",
+                        loginItemInstalled: co.setup.helperInstalled)
+                .frame(width: sw(680), height: sc(state.tab == .drives ? 560 : 800))
+        }
+    }
+}
+
+@MainActor
+enum Fixtures {
+    nonisolated static let names = ["empty", "healthy", "read-only-by-choice", "new-drive", "hibernated", "dirty", "unclosed-session",
+                        "unclosed-checked", "files-open", "mounting", "unmounting-slow", "safe-to-unplug", "setup-missing",
+                        "driver-unproven", "self-test-failed", "two-drives", "paused", "long-label", "driver-stopped",
+                        "not-responding", "native-busy", "write-protected", "clone", "large-text"]
+
+    private static func facts(_ id: String = "disk4s1", _ label: String = "Elements", size: Int64 = 2_000_398_934_016,
+                              native: String? = nil) -> VolumeFacts {
+        VolumeFacts(diskID: id, serial: "5c08f4c03e77ebfe", label: label, sizeBytes: size, bus: "USB", isInternal: false,
+                    isWritableMedia: true, nativeMountPoint: native, wholeDisk: String(id.prefix(5)))
+    }
+    private static func drive(_ phase: Phase, rule: Rule = .readWrite, id: String = "disk4s1", label: String = "Elements",
+                              free: Int64? = nil, _ edit: (inout Drive) -> Void = { _ in }) -> Drive {
+        var native: String?
+        if case .readOnly = phase { native = "/Volumes/\(label)" }
+        var d = Drive(facts: facts(id, label, native: native), phase: phase, rule: rule)
+        d.freeBytes = free
+        edit(&d)
+        return d
+    }
+    private static let ready = HelperReply(code: 0).with { $0.version = "1"; $0.proven = true; $0.provenAt = "2026-12-02 17:40"; $0.fuseVersion = "1.2.9"; $0.librariesSafe = true }
+    private static let home = "/Users/you/ntfs-Elements"
+    private static func t(_ minutesAgo: Double) -> Date { Date().addingTimeInterval(-minutesAgo * 60) }
+
+    private static let log: [Activity] = [
+        Activity(at: t(1), drive: "Elements", kind: .good, text: "Mounted for writing at /Users/you/ntfs-Elements."),
+        Activity(at: t(34), drive: "Elements", kind: .info, text: "Unmounted before sleep. It will be mounted again on wake."),
+        Activity(at: t(190), drive: "Media", kind: .caution, text: "Left read-only. Windows did not shut down fully on this drive."),
+        Activity(at: t(300), drive: "Elements", kind: .bad, text: "Unplugged while it was open for writing. It will be read-only next time until you decide."),
+        Activity(at: t(301), drive: "Elements", kind: .caution, text: "Files on the drive are still open in Preview (4412), mds (512). Close them and try again."),
+        Activity(at: t(1500), drive: "This Mac", kind: .good, text: "The driver passed its self-test."),
+        Activity(at: t(1501), drive: "This Mac", kind: .info, text: "Automatic mounting resumed."),
+    ]
+    private static let known: [(serial: String, label: String, rule: Rule)] = [
+        ("5c08f4c03e77ebfe", "Elements", .readWrite), ("41f77c032d93836e", "Media", .readOnly), ("fda30f0f3f5d0141", "Old laptop", .ask),
+    ]
+
+    static func make(_ name: String) -> Coordinator? {
+        guard names.contains(name) else { return nil }
+        let dir = FileManager.default.temporaryDirectory.appendingPathComponent("ntfsutil-fixture-\(ProcessInfo.processInfo.processIdentifier)")
+        let co = Coordinator(store: Store(dir: dir), mounter: DevMounter(helper: "/usr/bin/false", dir: dir.path), ops: DevDiskOps(dir: dir.path))
+        var drives: [Drive] = []
+        var setup = SetupState.ready
+        var detail = ready
+        var paused = false
+        var testFailure: String?
+        let tb: Int64 = 1_000_000_000_000
+
+        switch name {
+        case "empty": break
+        case "healthy": drives = [drive(.writable(mountPoint: home), free: 1_240 * 1_000_000_000)]
+        case "read-only-by-choice": drives = [drive(.readOnly(nil), rule: .readOnly)]
+        case "new-drive": drives = [drive(.readOnly(.awaitingAnswer), rule: .ask)]
+        case "hibernated": drives = [drive(.readOnly(.hibernated))]
+        case "dirty": drives = [drive(.readOnly(.dirty))]
+        case "unclosed-session": drives = [drive(.readOnly(.unclosedSession)) { $0.sessionOpen = true }]
+        case "unclosed-checked":
+            drives = [drive(.readOnly(.unclosedSession)) {
+                $0.sessionOpen = true
+                $0.checkResult = ["Windows has not flagged this drive.", "The quick structure check found no problems.",
+                                  "This is a quick look, not a full check. Only chkdsk on Windows examines every file."]
+            }]
+        case "files-open":
+            drives = [drive(.writable(mountPoint: home), free: tb) {
+                $0.failure = "Files on the drive are still open in Preview (4412), mds (512). Close them and try again."
+            }]
+        case "mounting": drives = [drive(.mounting) { $0.busySince = Date() }]
+        case "unmounting-slow":
+            drives = [drive(.unmounting) { $0.failure = "The drive is unmounted but still finishing its writes. Do not unplug it yet." }]
+        case "safe-to-unplug": drives = [drive(.safeToUnplug)]
+        case "setup-missing":
+            setup = SetupState(); detail = HelperReply(code: HelperCode.notInstalled)
+            drives = [drive(.readOnly(.setupMissing))]
+        case "driver-unproven":
+            setup.driverProven = false; detail.proven = false; detail.provenAt = ""
+            drives = [drive(.readOnly(.driverUnproven))]
+        case "self-test-failed":
+            setup.driverProven = false; detail.proven = false; detail.provenAt = ""
+            testFailure = "The driver failed its self-test: a file was different after unmounting and mounting again. Writing to drives stays off until it passes."
+            drives = [drive(.readOnly(.driverUnproven))]
+        case "two-drives":
+            drives = [drive(.writable(mountPoint: home), free: 1_240 * 1_000_000_000),
+                      drive(.readOnly(.hibernated), id: "disk5s2", label: "Media")]
+        case "paused": paused = true; drives = [drive(.readOnly(.paused))]
+        case "long-label":
+            drives = [drive(.writable(mountPoint: "/Users/you/ntfs-Family_photos_and_scans_1998-2019_do_not_delete"),
+                            label: "Family photos and scans 1998-2019 do not delete", free: 12 * 1_000_000_000) {
+                $0.note = nil
+            }]
+        case "driver-stopped": drives = [drive(.readOnly(.driverStopped)) { $0.sessionOpen = true }]
+        case "not-responding": drives = [drive(.writable(mountPoint: home)) { $0.unresponsive = true }]
+        case "native-busy": drives = [drive(.readOnly(.nativeBusy))]
+        case "write-protected": drives = [drive(.readOnly(.writeProtected))]
+        case "clone": drives = [drive(.writable(mountPoint: home), free: tb), drive(.readOnly(.twinMounted), id: "disk5s1", label: "Elements")]
+        case "large-text":
+            UIScale.override = .lg
+            drives = [drive(.writable(mountPoint: home), free: tb), drive(.readOnly(.unclosedSession), id: "disk5s2", label: "Media")]
+        default: return nil
+        }
+        co.applyFixture(drives: drives, setup: setup, detail: detail, paused: paused,
+                        activity: name == "empty" ? [] : log, known: name == "empty" ? [] : known, selfTestFailure: testFailure)
+        return co
+    }
+}
+
+extension HelperReply {
+    func with(_ edit: (inout HelperReply) -> Void) -> HelperReply { var c = self; edit(&c); return c }
+}

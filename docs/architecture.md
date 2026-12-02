@@ -25,6 +25,30 @@ reads `diskutil -plist` and emits JSON, so the shell never scrapes columns. It
 has one other property worth keeping: it never mounts, unmounts, or writes
 anything, so any question the CLI needs answered can be answered safely.
 
+## The optional pieces
+
+Automatic mounting adds three things on top of the CLI. None of them is needed
+for the commands above.
+
+```
+  app/                 NTFSUtil.app: menu bar icon, manager window
+    Sources/
+      Watchers.swift     disk and sleep events from macOS
+      Engine.swift       the decisions, with no I/O, as a table of cases
+      Coordinator.swift  acts on the decisions, re-checks what is really mounted
+      Views.swift        the menu panel and the three tabs
+      Sim.swift          plays scripted situations for tests/scenarios.sh
+
+  root/ntfsutil-root   the helper that runs as root, installed outside the repo
+  setup.sh             install-helper, uninstall-helper, app, doctor
+  relink.sh            repairs the driver's library path after the repo moves
+```
+
+The app never mounts anything itself. It asks the helper, and the helper applies
+the rules that protect a drive, so they hold for the terminal too. What happens
+in each situation is in [automatic-mounting.md](automatic-mounting.md), and what
+the helper grants and refuses is in [root-helper.md](root-helper.md).
+
 ## Why a self-built ntfs-3g
 
 macOS ships a read-only NTFS driver. Writing needs ntfs-3g, and ntfs-3g needs

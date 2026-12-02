@@ -1,0 +1,789 @@
+#!/bin/bash
+#
+# ntfsutil-root: the one part of ntfsutil that runs as root.
+#
+# Mounting a real NTFS drive needs root, and asking for a password on every
+# plug-in would make automatic mounting impossible. So setup installs this one
+# script in a folder only root can change and allows the owner's account to run
+# it, and only it, without a password. That makes this file the whole of what
+# has been granted: mount, unmount and examine external NTFS volumes.
+#
+# It therefore trusts nothing its caller owns. It takes a disk identifier and
+# the volume's serial number, works out everything else itself, and every rule
+# that protects a drive (no internal disks, no dirty or hibernated volumes, no
+# unproven driver, no volume whose last write session never closed) is checked
+# here, so no caller can skip one. It never repairs anything.
+#
+# Every verb prints one line of JSON and exits with the number in its "code"
+# field. The full contract, the codes and the reasoning are in
+# docs/root-helper.md.
+#
+# Run without root and with NTFSUTIL_DEVMODE_DIR set, it works on image files
+# inside that folder instead of real disks. Root ignores that variable.
+
+set -u
+PATH=/usr/bin:/bin:/usr/sbin:/sbin
+export PATH
+umask 022
+unset IFS
+
+HELPER_VERSION="1"
+LIB_NAME="libntfs-3g.90.dylib"
+FUSE_LINK="/usr/local/lib/libfuse-t.dylib"
+MOUNT_WAIT=90
+
+# ── where things live ────────────────────────────────────────────────────
+
+SELF_DIR="$(cd -P "$(dirname "$0")" && pwd)"
+DEV=""
+if [ "$(id -u)" -eq 0 ]; then
+  BASE="/Library/PrivilegedHelperTools/ntfsutil"
+  BIN="$BASE/bin"
+  LIB="$BASE/lib"
+  RECEIPT="$BASE/driver-proof"
+  # The resolved path, because /var is a link and the mount table lists mount
+  # points by their real path; a /var path would never be found there.
+  STATE="/private/var/db/ntfsutil"
+  CALLER_UID="${SUDO_UID:-}"
+elif [ -n "${NTFSUTIL_DEVMODE_DIR:-}" ] && [ -d "${NTFSUTIL_DEVMODE_DIR}" ]; then
+  DEV="$(cd -P "$NTFSUTIL_DEVMODE_DIR" && pwd)"
+  VENDOR="${NTFSUTIL_DEVMODE_VENDOR:-$SELF_DIR/../vendor}"
+  BIN="$VENDOR/bin"
+  LIB="$VENDOR/lib"
+  RECEIPT="$DEV/driver-proof"
+  STATE="$DEV/state"
+  CALLER_UID="$(id -u)"
+else
+  printf '{"code":2,"message":"ntfsutil-root has to be run as root, through sudo."}\n'
+  exit 2
+fi
+SESSIONS="$STATE/sessions"
+
+# ── output ───────────────────────────────────────────────────────────────
+
+# Make a value safe inside a JSON string: escape backslash and quote, flatten
+# line breaks, drop other control characters.
+jstr() {
+  printf '%s' "$1" | LC_ALL=C tr '\n\t\r' '   ' | LC_ALL=C tr -d '\000-\037' | sed -e 's/\\/\\\\/g' -e 's/"/\\"/g'
+}
+
+# reply <code> [s:key=value | b:key=true|false | r:key=<raw json>]...
+# Prints the one JSON line and exits with <code>.
+reply() {
+  local code="$1" out item kind key val
+  shift
+  out="{\"code\":$code"
+  for item in "$@"; do
+    kind="${item%%:*}"; item="${item#*:}"
+    key="${item%%=*}"; val="${item#*=}"
+    case "$kind" in
+      s) out="$out,\"$key\":\"$(jstr "$val")\"" ;;
+      b|r) out="$out,\"$key\":$val" ;;
+    esac
+  done
+  printf '%s}\n' "$out"
+  exit "$code"
+}
+
+# ── small facts ──────────────────────────────────────────────────────────
+
+sha_of() { [ -f "$1" ] && shasum -a 256 "$1" | cut -d' ' -f1; }
+
+# The file the FUSE-T link actually points at, so an update is noticed.
+fuse_real() {
+  local dir target
+  [ -e "$FUSE_LINK" ] || return 1
+  if [ -L "$FUSE_LINK" ]; then
+    dir="$(dirname "$FUSE_LINK")"
+    target="$(readlink "$FUSE_LINK")"
+    case "$target" in /*) printf '%s\n' "$target" ;; *) printf '%s/%s\n' "$dir" "$target" ;; esac
+  else
+    printf '%s\n' "$FUSE_LINK"
+  fi
+}
+
+# Owned by root and not writable by group or others?
+root_owned_and_closed() {
+  local uid perm
+  uid="$(stat -f '%u' "$1" 2>/dev/null)" || return 1
+  perm="$(stat -f '%Lp' "$1" 2>/dev/null)" || return 1
+  [ "$uid" = "0" ] || return 1
+  # The last two octal digits are group and other; a 2, 3, 6 or 7 means writable.
+  case "$perm" in *[2367]?|*[2367]) return 1 ;; esac
+  return 0
+}
+
+# Root loads the driver, its library and FUSE-T. If any of them, or a folder
+# holding them, could be changed by someone else, that someone gets root.
+libraries_safe() {
+  [ -z "$DEV" ] || return 0
+  local f real
+  real="$(fuse_real)" || return 1
+  for f in "$BASE" "$BIN" "$LIB" "$BIN/ntfs-3g" "$LIB/$LIB_NAME" /usr/local /usr/local/lib "$real"; do
+    root_owned_and_closed "$f" || return 1
+  done
+  return 0
+}
+
+receipt_get() { [ -f "$RECEIPT" ] && sed -n "s/^$1=//p" "$RECEIPT" | head -1; }
+
+# The receipt says this exact driver, this exact library and this exact FUSE-T
+# file passed the write-and-verify cycle here. Changing any of the three lapses it.
+receipt_valid() {
+  [ -f "$RECEIPT" ] || return 1
+  local real
+  real="$(fuse_real)" || return 1
+  [ -n "$(receipt_get driver_sha256)" ] || return 1
+  [ "$(receipt_get driver_sha256)" = "$(sha_of "$BIN/ntfs-3g")" ] || return 1
+  [ "$(receipt_get lib_sha256)" = "$(sha_of "$LIB/$LIB_NAME")" ] || return 1
+  [ "$(receipt_get fuse_sha256)" = "$(sha_of "$real")" ] || return 1
+  return 0
+}
+
+# ── the volume ───────────────────────────────────────────────────────────
+
+ID=""; NODE=""; LABEL=""; F_INTERNAL=""; F_NTFS=""; F_WRITABLE=""; F_BUS=""; NATIVE_MP=""; F_SIZE="0"; F_WHOLE=""
+
+# Matched by the shell against the whole value. grep would test each line
+# separately, and a value with a line break in it could pass on one line.
+valid_id() { [[ "$1" =~ ^disk[0-9]+(s[0-9]+)*$ ]]; }
+valid_serial() { [[ "$1" =~ ^[0-9a-f]{16}$ ]]; }
+
+plist_get() { printf '%s' "$1" | plutil -extract "$2" raw -o - - 2>/dev/null; }
+
+# Fill the F_* variables for a disk identifier. Returns 1 when it is not there.
+load_facts() {
+  ID="$1"
+  if [ -n "$DEV" ]; then
+    local facts="$DEV/disks/$ID.facts"
+    NODE="$DEV/disks/$ID.img"
+    [ -f "$facts" ] && [ -f "$NODE" ] || return 1
+    LABEL="$(sed -n 's/^label=//p' "$facts" | head -1)"
+    F_INTERNAL="$(sed -n 's/^internal=//p' "$facts" | head -1)"; [ -n "$F_INTERNAL" ] || F_INTERNAL=false
+    F_WRITABLE="$(sed -n 's/^writable=//p' "$facts" | head -1)"; [ -n "$F_WRITABLE" ] || F_WRITABLE=true
+    F_BUS="$(sed -n 's/^bus=//p' "$facts" | head -1)"; [ -n "$F_BUS" ] || F_BUS=USB
+    F_SIZE="$(stat -f '%z' "$NODE" 2>/dev/null || echo 0)"
+    F_WHOLE="${ID%%s[0-9]*}"
+    NATIVE_MP=""
+    [ -e "$DEV/disks/$ID.native" ] && NATIVE_MP="/Volumes/$LABEL"
+  else
+    local plist
+    NODE="/dev/$ID"
+    plist="$(diskutil info -plist "$ID" 2>/dev/null)" || return 1
+    [ -n "$plist" ] && [ -b "$NODE" ] || return 1
+    LABEL="$(plist_get "$plist" VolumeName)"
+    F_INTERNAL="$(plist_get "$plist" Internal)"; [ -n "$F_INTERNAL" ] || F_INTERNAL=true
+    F_WRITABLE="$(plist_get "$plist" WritableMedia)"; [ -n "$F_WRITABLE" ] || F_WRITABLE=true
+    F_BUS="$(plist_get "$plist" BusProtocol)"
+    F_SIZE="$(plist_get "$plist" TotalSize)"; [ -n "$F_SIZE" ] || F_SIZE=0
+    F_WHOLE="$(plist_get "$plist" ParentWholeDisk)"; [ -n "$F_WHOLE" ] || F_WHOLE="$ID"
+    NATIVE_MP="$(plist_get "$plist" MountPoint)"
+  fi
+  # NTFS is decided from the volume itself, not from what a tool says about
+  # it: an NTFS boot sector carries the text "NTFS    " at byte 3.
+  if [ "$(dd if="$NODE" bs=512 count=1 2>/dev/null | dd bs=1 skip=3 count=8 2>/dev/null)" = "NTFS    " ]; then
+    F_NTFS=true
+  else
+    F_NTFS=false
+  fi
+  return 0
+}
+
+# The volume's own serial number, 16 hex digits, read from its boot sector.
+# macOS reports no UUID for NTFS, and a disk identifier is handed to whatever
+# is plugged in next, so this is the only identity that follows the drive.
+read_serial() { dd if="$NODE" bs=512 count=1 2>/dev/null | xxd -p -s 72 -l 8 2>/dev/null; }
+
+# The ntfs-3g process serving this device, whoever started it.
+driver_pid() {
+  ps -axo pid=,args= | awk -v node="$NODE" '
+    { n = split($0, a, " "); if (a[2] ~ /ntfs-3g$/ && a[3] == node) { print a[1]; exit } }'
+}
+driver_argv_mp() {
+  ps -axo pid=,args= | awk -v node="$NODE" '
+    { n = split($0, a, " "); if (a[2] ~ /ntfs-3g$/ && a[3] == node) { print a[4]; exit } }'
+}
+alive() { [ -n "$1" ] && kill -0 "$1" 2>/dev/null; }
+
+# The mount table line for a mount point. FUSE-T registers the path lowercased,
+# so the match ignores case.
+mount_line() {
+  mount | awk -v mp="$1" 'BEGIN { want = tolower(" on " mp " (") } index(tolower($0), want) { print; exit }'
+}
+is_mounted() { [ -n "$(mount_line "$1")" ]; }
+mounted_mode() { case "$(mount_line "$1")" in *read-only*) echo ro ;; "") echo "" ;; *) echo rw ;; esac; }
+
+# ── the open-session record ──────────────────────────────────────────────
+#
+# Written before a read-write driver starts and removed only after a clean
+# unmount once the driver has exited. A record with no live driver behind it
+# means the last write session never closed: a pull, a power cut, a crash. The
+# volume itself carries no trace of that, so this file is the only evidence.
+
+session_file() { printf '%s/%s\n' "$SESSIONS" "$1"; }
+session_get() { [ -f "$(session_file "$1")" ] && sed -n "s/^$2=//p" "$(session_file "$1")" | head -1; }
+# A session counts as open from the moment its record starts being written. A
+# mount writes `<serial>.pending` before it starts the driver and renames it
+# once the mount is live, so a helper killed in between still leaves evidence.
+# Anything at all at that path counts, a folder or a broken link included:
+# when the record cannot be read, the safe reading is that a session is open.
+session_open() {
+  local f; f="$(session_file "$1")"
+  [ -e "$f" ] || [ -L "$f" ] || [ -e "$f.pending" ] || [ -L "$f.pending" ]
+}
+# A `.pending` file found while holding the lock belongs to a helper that
+# died mid-mount. Keep it as the record, unless an older record already says
+# the same thing.
+session_adopt_pending() {
+  local f; f="$(session_file "$1")"
+  [ -f "$f.pending" ] || return 0
+  if [ -f "$f" ]; then rm -f "$f.pending"; else mv -f "$f.pending" "$f"; fi
+}
+
+# ── one operation at a time per drive ────────────────────────────────────
+#
+# "Is a driver already on this device?" followed by "start one" is two steps,
+# and two callers running them at the same moment would both see no driver
+# and both start one. So every verb that changes something first takes a lock
+# named for the disk, and a mount or unmount also takes one named for the
+# serial. mkdir is the lock because it either creates the folder or fails,
+# with nothing in between.
+
+LOCKS_HELD=""
+lock_take() {
+  local d="$STATE/locks/$1" owner
+  mkdir -p "$STATE/locks" 2>/dev/null
+  if ! mkdir "$d" 2>/dev/null; then
+    owner="$(cat "$d/pid" 2>/dev/null)"
+    # A holder that has only just made the folder may not have written its pid yet.
+    if [ -z "$owner" ]; then sleep 0.3; owner="$(cat "$d/pid" 2>/dev/null)"; fi
+    if alive "$owner" && ps -o args= -p "$owner" 2>/dev/null | grep -q 'ntfsutil-root'; then return 1; fi
+    # The holder is gone (killed, or the machine lost power). Take it over.
+    rm -f "$d/pid"
+    rmdir "$d" 2>/dev/null
+    mkdir "$d" 2>/dev/null || return 1
+  fi
+  printf '%s\n' "$$" > "$d/pid"
+  LOCKS_HELD="$LOCKS_HELD $1"
+}
+lock_drop_all() {
+  local n
+  for n in $LOCKS_HELD; do rm -f "$STATE/locks/$n/pid"; rmdir "$STATE/locks/$n" 2>/dev/null; done
+  LOCKS_HELD=""
+}
+trap lock_drop_all EXIT
+# lock_volume <id> <serial>: both locks, or an immediate "busy" answer.
+lock_volume() {
+  lock_take "$1" && lock_take "serial-$2" && return 0
+  reply 28 "s:message=Another mount or unmount of this drive is in progress. Try again in a moment."
+}
+# Is the recorded driver still running, and is it serving some other device?
+# Two drives can carry one serial number (a clone made sector by sector), and
+# the record is kept per serial, so only one of a pair may be open at a time.
+session_twin_live() {
+  local pid; pid="$(session_get "$1" pid)"
+  [ "$(session_get "$1" id)" != "$ID" ] || return 1
+  alive "$pid" || return 1
+  ps -o args= -p "$pid" 2>/dev/null | grep -q 'ntfs-3g '
+}
+session_write() {
+  # session_write <serial> <mount point> <pid> <target file>
+  mkdir -p "$SESSIONS" || return 1
+  {
+    printf 'serial=%s\n' "$1"
+    printf 'id=%s\n' "$ID"
+    printf 'label=%s\n' "$(printf '%s' "$LABEL" | LC_ALL=C tr -d '\000-\037')"
+    printf 'mount_point=%s\n' "$2"
+    printf 'pid=%s\n' "$3"
+    printf 'since=%s\n' "$(date -u +%Y-%m-%dT%H:%M:%SZ)"
+  } > "$4"
+}
+
+# ── the macOS read-only mount ────────────────────────────────────────────
+
+as_caller() {
+  if [ -n "$DEV" ]; then "$@"; else sudo -n -u "#$CALLER_UID" "$@"; fi
+}
+
+native_unmount() {
+  [ -n "$NATIVE_MP" ] || return 0
+  local try=0
+  while [ "$try" -lt 3 ]; do
+    if [ -n "$DEV" ]; then
+      [ -e "$DEV/disks/$ID.native-busy" ] || rm -f "$DEV/disks/$ID.native"
+      [ -e "$DEV/disks/$ID.native" ] || return 0
+    else
+      diskutil unmount "$ID" >/dev/null 2>&1
+      [ -z "$(plist_get "$(diskutil info -plist "$ID" 2>/dev/null)" MountPoint)" ] && return 0
+    fi
+    try=$((try + 1))
+    sleep 3
+  done
+  return 1
+}
+
+# Put the macOS mount back after a failed attempt, unless a driver holds the
+# device: two drivers on one device is the case every refusal here exists to prevent.
+native_restore() {
+  [ -n "$NATIVE_MP" ] || return 0
+  alive "$(driver_pid)" && return 0
+  if [ -n "$DEV" ]; then
+    : > "$DEV/disks/$ID.native"
+  else
+    as_caller diskutil mount "$ID" >/dev/null 2>&1 || true
+  fi
+}
+
+# ── the mount point ──────────────────────────────────────────────────────
+
+caller_home() {
+  if [ -n "$DEV" ]; then
+    printf '%s/mnt\n' "$DEV"
+  else
+    local name
+    name="$(id -un "$CALLER_UID" 2>/dev/null)" || return 1
+    dscl . -read "/Users/$name" NFSHomeDirectory 2>/dev/null | awk '{print $2; exit}'
+  fi
+}
+
+safe_label() {
+  local s
+  s="$(printf '%s' "$LABEL" | LC_ALL=C tr -c 'A-Za-z0-9._-' '_' | sed 's/^\.*//' | cut -c1-64)"
+  [ -n "$s" ] || s="$ID"
+  printf '%s\n' "$s"
+}
+
+# A folder is usable when it does not exist yet, or is a real, empty directory
+# that belongs to the caller. A link is refused: root would follow it.
+mp_usable() {
+  local mp="$1"
+  [ -L "$mp" ] && return 1
+  [ -e "$mp" ] || return 0
+  [ -d "$mp" ] || return 1
+  [ "$(stat -f '%u' "$mp")" = "$CALLER_UID" ] || return 1
+  [ -z "$(ls -A "$mp" 2>/dev/null)" ] || return 1
+  is_mounted "$mp" && return 1
+  return 0
+}
+
+# Sets MP_RESULT to the mount point to use, creating it as the caller, and
+# MP_NOTE when the plain name could not be used. Returns 1 when neither the
+# plain name nor the suffixed one works. It sets variables rather than printing
+# so the note survives: a printed result would be read in a subshell.
+MP_NOTE=""
+MP_RESULT=""
+choose_mount_point() {
+  local home base mp
+  home="$(caller_home)"
+  [ -n "$home" ] && [ -d "$home" ] && [ ! -L "$home" ] || return 1
+  base="$home/ntfs-$(safe_label)"
+  mp="$base"
+  if ! mp_usable "$mp"; then
+    MP_NOTE="$base holds files or is not an ordinary folder, so a second name was used."
+    mp="$base-$ID"
+    mp_usable "$mp" || return 1
+  fi
+  [ -d "$mp" ] || as_caller mkdir "$mp" 2>/dev/null || return 1
+  MP_RESULT="$mp"
+}
+
+# ── probing ──────────────────────────────────────────────────────────────
+
+P_DIRTY=""; P_HIBERNATED=""
+
+# Read-only look at the volume: is it flagged dirty, is Windows hibernated on
+# it. Returns 1 when the volume could not be read at all, which callers treat
+# as unsafe. ntfsinfo needs -f: without it the tool refuses to open exactly the
+# dirty volume this has to recognise.
+probe_volume() {
+  local out
+  out="$("$BIN/ntfsinfo" -m -f "$NODE" 2>/dev/null)" || return 1
+  case "$out" in *"Volume Flags:"*) ;; *) return 1 ;; esac
+  case "$(printf '%s\n' "$out" | sed -n 's/.*Volume Flags:[[:space:]]*//p' | head -1)" in
+    0x0000*) P_DIRTY=false ;;
+    *DIRTY*) P_DIRTY=true ;;
+    # Any other flag (a resize in progress, a pending chkdsk) is also a reason not to write.
+    *) P_DIRTY=true ;;
+  esac
+  case "$("$BIN/ntfscat" -f "$NODE" hiberfil.sys 2>/dev/null | dd bs=1 count=4 2>/dev/null | LC_ALL=C tr 'A-Z' 'a-z')" in
+    hibr) P_HIBERNATED=true ;;
+    *) P_HIBERNATED=false ;;
+  esac
+  return 0
+}
+
+# ── common argument handling ─────────────────────────────────────────────
+
+need_volume() {
+  # need_volume <id> <serial>: validate, load facts, confirm identity.
+  valid_id "${1:-}" || reply 2 "s:message=Expected a disk identifier such as disk4s1."
+  valid_serial "${2:-}" || reply 2 "s:message=Expected the volume's 16-digit serial number."
+  load_facts "$1" || reply 17 "s:message=$1 is not connected."
+  [ "$F_INTERNAL" = "false" ] || reply 10 "s:message=$1 is an internal disk. Only external drives are handled."
+  [ "$F_NTFS" = "true" ] || reply 11 "s:message=$1 is not an NTFS volume."
+  [ "$(read_serial)" = "$2" ] || reply 17 "s:message=$1 is now a different volume from the one named."
+}
+
+# ── verbs ────────────────────────────────────────────────────────────────
+
+cmd_version() {
+  local proven=false real
+  receipt_valid && proven=true
+  real="$(fuse_real 2>/dev/null || true)"
+  reply 0 "s:version=$HELPER_VERSION" \
+    "s:driver_sha256=$(sha_of "$BIN/ntfs-3g")" \
+    "b:proven=$proven" "s:proven_at=$(receipt_get at)" \
+    "s:fuse_version=$(basename "${real:-missing}" | sed -e 's/^libfuse-t-//' -e 's/\.dylib$//')" \
+    "b:libraries_safe=$(libraries_safe && echo true || echo false)"
+}
+
+# Everything the app needs to know about one disk, in one call.
+cmd_facts() {
+  valid_id "${1:-}" || reply 2 "s:message=Expected a disk identifier such as disk4s1."
+  load_facts "$1" || reply 17 "s:message=$1 is not connected."
+  local serial="" pid mp="" mode="" open=false since=""
+  [ "$F_NTFS" = "true" ] && serial="$(read_serial)"
+  pid="$(driver_pid)"
+  if alive "$pid"; then
+    mp="$(session_get "$serial" mount_point)"
+    [ -n "$mp" ] && is_mounted "$mp" || mp="$(driver_argv_mp)"
+    mode="$(mounted_mode "$mp")"
+  fi
+  # A record held by a live clone of this volume is that drive's session, not
+  # an unclosed one of this drive's.
+  if [ -n "$serial" ] && session_open "$serial" && ! session_twin_live "$serial"; then
+    open=true; since="$(session_get "$serial" since)"
+  fi
+  reply 0 "s:id=$ID" "s:serial=$serial" "s:label=$LABEL" "r:size_bytes=${F_SIZE:-0}" \
+    "b:ntfs=$F_NTFS" "b:internal=$F_INTERNAL" "b:writable_media=$F_WRITABLE" "s:bus=$F_BUS" \
+    "s:whole_disk=$F_WHOLE" "s:native_mount_point=$NATIVE_MP" \
+    "b:driver_running=$(alive "$pid" && echo true || echo false)" \
+    "s:mount_point=$mp" "s:mode_actual=$mode" \
+    "b:session_open=$open" "s:session_since=$since"
+}
+
+cmd_probe() {
+  need_volume "${1:-}" "${2:-}"
+  probe_volume || reply 23 "s:message=The volume could not be read, so it is treated as unsafe to write to."
+  reply 0 "b:dirty=$P_DIRTY" "b:hibernated=$P_HIBERNATED"
+}
+
+cmd_mount() {
+  local id="${1:-}" serial="${2:-}" mode="${3:-}" allow_image=false accept_risk=false a
+  shift 3 2>/dev/null || true
+  for a in "$@"; do
+    case "$a" in
+      --allow-image) allow_image=true ;;
+      --accept-risk) accept_risk=true ;;
+      *) reply 2 "s:message=Unknown option." ;;
+    esac
+  done
+  case "$mode" in rw|ro) ;; *) reply 2 "s:message=The mode has to be rw or ro." ;; esac
+  need_volume "$id" "$serial"
+  if [ "$F_BUS" = "Disk Image" ] && [ "$allow_image" != true ]; then
+    reply 26 "s:message=$id is a disk image, which is only mounted when a test asks for it."
+  fi
+  # From here to the end of this call nobody else can mount or unmount this
+  # drive, so the check below and the driver start further down cannot be
+  # interleaved with another caller's.
+  lock_volume "$id" "$serial"
+  session_adopt_pending "$serial"
+  alive "$(driver_pid)" && reply 13 "s:message=$id is already mounted by ntfs-3g. A second driver on one device risks corruption."
+  [ -x "$BIN/ntfs-3g" ] || reply 12 "s:message=The driver is not installed."
+  libraries_safe || reply 18 "s:message=The driver, its library or FUSE-T can be changed by another account, so root will not load them."
+  fuse_real >/dev/null || reply 18 "s:message=FUSE-T is not installed."
+
+  if [ "$mode" = "rw" ]; then
+    [ "$F_WRITABLE" = "true" ] || reply 15 "s:message=The drive reports itself write-protected."
+    receipt_valid || reply 12 "s:message=The driver has not passed its self-test here since it, its library or FUSE-T last changed."
+    if session_open "$serial" && session_twin_live "$serial"; then
+      reply 27 "s:message=Another drive with the same serial number is open for writing. Unmount that one first."
+    fi
+    if session_open "$serial" && [ "$accept_risk" != true ]; then
+      reply 22 "s:message=This drive was open for writing and never closed (unplugged, power lost, or a crash)." \
+        "s:session_since=$(session_get "$serial" since)"
+    fi
+    probe_volume || reply 23 "s:message=The volume could not be read, so it is treated as unsafe to write to."
+    [ "$P_HIBERNATED" = "false" ] || reply 25 "s:message=Windows is hibernated on this drive." "s:reason=hibernated"
+    [ "$P_DIRTY" = "false" ] || reply 24 "s:message=Windows marked this volume as needing a check." "s:reason=dirty"
+  fi
+
+  local mp pending="" errfile opts pid waited=0 actual reason=none
+  choose_mount_point || reply 19 "s:message=No usable folder to mount at. $MP_NOTE"
+  mp="$MP_RESULT"
+
+  # The record goes down before the driver starts. It is written beside the
+  # real one and only takes its place once the write mount is live, so a
+  # failed attempt cannot erase an older unclosed session.
+  if [ "$mode" = "rw" ]; then
+    pending="$(session_file "$serial").pending"
+    session_write "$serial" "$mp" 0 "$pending" || reply 16 "s:message=Could not write the session record, so nothing was mounted."
+  fi
+
+  if ! native_unmount; then
+    [ -n "$pending" ] && rm -f "$pending"
+    rmdir "$mp" 2>/dev/null
+    reply 14 "s:message=macOS is still using the drive, so it could not be switched over."
+  fi
+
+  opts="local,norecover,windows_names,noatime"
+  [ "$mode" = "ro" ] && opts="$opts,ro"
+  errfile="$(mktemp "${TMPDIR:-/tmp}/ntfsutil-mount.XXXXXX")"
+  if ! "$BIN/ntfs-3g" "$NODE" "$mp" -o "$opts" > "$errfile" 2>&1; then
+    local why; why="$(tail -3 "$errfile")"; rm -f "$errfile"
+    [ -n "$pending" ] && rm -f "$pending"
+    rmdir "$mp" 2>/dev/null
+    native_restore
+    reply 16 "s:message=The driver refused to start: $why"
+  fi
+
+  # For tests only, and only in development mode: hold here, with the driver
+  # running and the record not yet final, so a test can kill this process at
+  # the worst moment and look at what is left.
+  if [ -n "$DEV" ] && [ -n "${NTFSUTIL_DEVMODE_PAUSE_AFTER_DRIVER:-}" ]; then sleep "$NTFSUTIL_DEVMODE_PAUSE_AFTER_DRIVER"; fi
+
+  # The driver returns before the mount is visible, and a cold drive can take
+  # a while, so wait for the mount table rather than guessing a delay.
+  while ! is_mounted "$mp" && [ "$waited" -lt $((MOUNT_WAIT * 5)) ]; do
+    # Give the driver a few seconds to appear before deciding it died.
+    if [ "$waited" -gt 25 ] && ! alive "$(driver_pid)"; then break; fi
+    sleep 0.2
+    waited=$((waited + 1))
+  done
+  if ! is_mounted "$mp"; then
+    local why; why="$(tail -3 "$errfile")"; rm -f "$errfile"
+    pid="$(driver_pid)"; alive "$pid" && kill "$pid" 2>/dev/null
+    [ -n "$pending" ] && rm -f "$pending"
+    rmdir "$mp" 2>/dev/null
+    native_restore
+    reply 16 "s:message=The driver started but the drive never appeared. $why"
+  fi
+
+  # What was asked for and what happened can differ: the driver falls back to
+  # read-only by itself on a volume it will not write to.
+  actual="$(mounted_mode "$mp")"
+  if grep -qi "hibernated" "$errfile"; then reason=hibernated
+  elif grep -qiE "unclean|Windows cache" "$errfile"; then reason=unclean
+  fi
+  rm -f "$errfile"
+  pid="$(driver_pid)"
+  if [ "$mode" = "rw" ] && [ "$actual" = "rw" ]; then
+    session_write "$serial" "$mp" "${pid:-0}" "$pending"
+    mv -f "$pending" "$(session_file "$serial")"
+  elif [ -n "$pending" ]; then
+    rm -f "$pending"
+  fi
+  reply 0 "s:mount_point=$mp" "s:mode_actual=$actual" "s:reason=$reason" "s:note=$MP_NOTE"
+}
+
+# Who has files open under a mount point, as "name (pid)" lines. Bounded,
+# because lsof can take a long time on a large or failing volume.
+holders_of() {
+  local raw pid n=0
+  raw="$(mktemp "${TMPDIR:-/tmp}/ntfsutil-holders.XXXXXX")" || return 0
+  ( lsof -Fpc "$1" 2>/dev/null > "$raw" ) &
+  pid=$!
+  while kill -0 "$pid" 2>/dev/null && [ "$n" -lt 25 ]; do sleep 0.2; n=$((n + 1)); done
+  kill "$pid" 2>/dev/null
+  awk '/^p/ { p = substr($0, 2) } /^c/ { print substr($0, 2) " (" p ")" }' "$raw" 2>/dev/null | sort -u | head -8
+  rm -f "$raw"
+}
+
+cmd_unmount() {
+  local id="${1:-}" serial="${2:-}" force=false wait_s=30 a
+  shift 2 2>/dev/null || true
+  while [ $# -gt 0 ]; do
+    case "$1" in
+      --force) force=true ;;
+      --wait) shift; wait_s="${1:-30}" ;;
+      *) reply 2 "s:message=Unknown option." ;;
+    esac
+    shift
+  done
+  valid_id "$id" || reply 2 "s:message=Expected a disk identifier such as disk4s1."
+  valid_serial "$serial" || reply 2 "s:message=Expected the volume's 16-digit serial number."
+  printf '%s' "$wait_s" | grep -Eq '^[0-9]+$' || reply 2 "s:message=--wait takes a number of seconds."
+
+  lock_volume "$id" "$serial"
+  session_adopt_pending "$serial"
+
+  # The device may already be gone, which is exactly when a stale mount needs
+  # clearing. Then the session record, which is keyed by the serial, is what
+  # ties this request to the right mount.
+  local present=false mp pid rec_mp
+  if load_facts "$id"; then
+    present=true
+    [ "$F_NTFS" = "true" ] && [ "$(read_serial)" = "$serial" ] || reply 17 "s:message=$id is now a different volume from the one named."
+  else
+    ID="$id"
+    if [ -n "$DEV" ]; then NODE="$DEV/disks/$ID.img"; else NODE="/dev/$ID"; fi
+  fi
+  # The record only speaks for this request when it was written for this
+  # identifier. A clone with the same serial has its own, separate mount.
+  local rec_ours=false
+  [ "$(session_get "$serial" id)" = "$id" ] && rec_ours=true
+  rec_mp=""
+  [ "$rec_ours" = true ] && rec_mp="$(session_get "$serial" mount_point)"
+  if [ "$present" = false ] && [ -z "$rec_mp" ]; then
+    reply 17 "s:message=$id is not connected and no write session is recorded for that volume."
+  fi
+  pid="$(driver_pid)"
+  [ -n "$pid" ] || { [ "$rec_ours" = true ] && pid="$(session_get "$serial" pid)"; }
+  mp="$rec_mp"
+  { [ -n "$mp" ] && is_mounted "$mp"; } || mp="$(driver_argv_mp)"
+
+  if [ -z "$mp" ] || ! is_mounted "$mp"; then
+    # Nothing is mounted. A leftover driver is stopped; an open record is left
+    # alone, because nothing here shows the session ended cleanly.
+    alive "$pid" && [ "$(driver_pid)" = "$pid" ] && kill "$pid" 2>/dev/null
+    [ -n "$rec_mp" ] && rmdir "$rec_mp" 2>/dev/null
+    reply 0 "b:was_mounted=false" "b:session_open=$(session_open "$serial" && echo true || echo false)"
+  fi
+
+  # Only unmounting the write mount itself can close a write session. A
+  # read-only look at a volume whose session never closed must leave it open.
+  local was_mode; was_mode="$(mounted_mode "$mp")"
+  sync
+  local rc=0
+  if [ "$force" = true ]; then umount -f "$mp" >/dev/null 2>&1 || rc=$?
+  else umount "$mp" >/dev/null 2>&1 || rc=$?
+  fi
+  if [ "$rc" -ne 0 ] && is_mounted "$mp"; then
+    local who; who="$(holders_of "$mp" | tr '\n' ';' | sed 's/;$//')"
+    reply 20 "s:message=Files on the drive are still open." "s:holders=$who"
+  fi
+
+  # Unmounted is not yet safe: the driver flushes on its way out, so "safe to
+  # unplug" waits for the process to be gone.
+  local n=0
+  while alive "$pid" && [ "$(driver_pid)" = "$pid" ] && [ "$n" -lt $((wait_s * 5)) ]; do sleep 0.2; n=$((n + 1)); done
+  if alive "$pid" && [ "$(driver_pid)" = "$pid" ]; then
+    reply 21 "s:message=The drive is unmounted but the driver has not finished. Do not unplug yet."
+  fi
+  rmdir "$mp" 2>/dev/null
+  # The session closes only when the device was still there to receive the
+  # final writes. Clearing a stale mount after a pull leaves the record open.
+  local closed=false
+  if [ "$present" = true ] && [ "$was_mode" = "rw" ] && [ "$rec_ours" = true ] && session_open "$serial"; then rm -f "$(session_file "$serial")"; closed=true; fi
+  sync
+  reply 0 "b:was_mounted=true" "b:session_closed=$closed" \
+    "b:session_open=$(session_open "$serial" && echo true || echo false)"
+}
+
+# A read-only look for the owner's benefit. Two separate answers, because
+# ntfsfix -n reports success on a volume Windows has flagged dirty, and
+# neither answer is permission to write.
+cmd_check() {
+  need_volume "${1:-}" "${2:-}"
+  lock_volume "$1" "$2"
+  alive "$(driver_pid)" && reply 13 "s:message=Unmount the drive before checking it."
+  probe_volume || reply 23 "s:message=The volume could not be read."
+  local quick=ok out
+  out="$("$BIN/ntfsfix" -n "$NODE" 2>&1)" || quick=problems
+  if [ "$quick" = problems ]; then
+    reply 30 "b:dirty=$P_DIRTY" "b:hibernated=$P_HIBERNATED" "s:quick_check=problems" "s:message=$(printf '%s' "$out" | tail -2)"
+  fi
+  reply 0 "b:dirty=$P_DIRTY" "b:hibernated=$P_HIBERNATED" "s:quick_check=ok"
+}
+
+# Prove the installed driver on a throwaway image: write, unmount, check,
+# remount, compare. Only a pass writes the receipt, and a failure removes it.
+cmd_prove() {
+  local work img mp payload sum_in sum_live sum_after real step="" ok=true said=""
+  [ -x "$BIN/ntfs-3g" ] && [ -x "$BIN/mkntfs" ] && [ -x "$BIN/ntfsfix" ] || reply 31 "s:message=The driver is not installed."
+  libraries_safe || reply 18 "s:message=The driver, its library or FUSE-T can be changed by another account."
+  real="$(fuse_real)" || reply 31 "s:message=FUSE-T is not installed."
+  mkdir -p "$STATE" || reply 31 "s:message=Could not create $STATE."
+  work="$(mktemp -d "$STATE/prove.XXXXXX")" || reply 31 "s:message=Could not create a work folder."
+  img="$work/raw.img"; mp="$work/mnt"; payload="$work/payload"
+  mkdir -p "$mp"
+  wait_for() { local i=0; while [ "$i" -lt 100 ]; do if [ "$1" = up ]; then is_mounted "$mp" && return 0; else is_mounted "$mp" || return 0; fi; sleep 0.1; i=$((i + 1)); done; return 1; }
+  finish() {
+    umount "$mp" >/dev/null 2>&1; wait_for down
+    rm -rf "$work"
+  }
+
+  dd if=/dev/zero of="$img" bs=1m count=64 2>/dev/null
+  "$BIN/mkntfs" -F -Q -L NTFSPROVE "$img" >/dev/null 2>&1 || { ok=false; step="the test image could not be formatted"; }
+  if [ "$ok" = true ]; then
+    "$BIN/ntfs-3g" "$img" "$mp" -o local,norecover,windows_names,noatime > "$work/driver.out" 2>&1 && wait_for up || { ok=false; step="the test image could not be mounted for writing"; said="$(tail -2 "$work/driver.out" 2>/dev/null)"; }
+  fi
+  if [ "$ok" = true ]; then
+    dd if=/dev/urandom of="$payload" bs=1m count=8 2>/dev/null
+    sum_in="$(sha_of "$payload")"
+    cp "$payload" "$mp/payload.bin" 2>/dev/null && mkdir -p "$mp/a nested dir" && printf 'proof\n' > "$mp/a nested dir/note.txt" || { ok=false; step="a file could not be written to the test image"; }
+    sum_live="$(sha_of "$mp/payload.bin")"
+    [ "$sum_in" = "$sum_live" ] || { ok=false; step="a file read back differently from how it was written"; }
+  fi
+  if [ "$ok" = true ]; then
+    umount "$mp" >/dev/null 2>&1; wait_for down || { ok=false; step="the test image would not unmount"; }
+  fi
+  if [ "$ok" = true ]; then
+    "$BIN/ntfsfix" -n "$img" >/dev/null 2>&1 || { ok=false; step="the test image was left inconsistent after writing"; }
+  fi
+  if [ "$ok" = true ]; then
+    "$BIN/ntfs-3g" "$img" "$mp" -o local,ro > "$work/driver.out" 2>&1 && wait_for up || { ok=false; step="the test image could not be mounted again"; said="$(tail -2 "$work/driver.out" 2>/dev/null)"; }
+  fi
+  if [ "$ok" = true ]; then
+    sum_after="$(sha_of "$mp/payload.bin")"
+    [ "$sum_in" = "$sum_after" ] || { ok=false; step="a file was different after unmounting and mounting again"; }
+    [ "$(cat "$mp/a nested dir/note.txt" 2>/dev/null)" = "proof" ] || { ok=false; step="a file inside a folder was lost"; }
+    if ( printf x > "$mp/should-not-write" ) 2>/dev/null; then ok=false; step="a read-only mount accepted a write"; fi
+  fi
+  finish
+
+  if [ "$ok" != true ]; then
+    rm -f "$RECEIPT"
+    reply 31 "s:message=The driver failed its self-test: $step. Writing to drives stays off until it passes." "s:driver_said=$said"
+  fi
+  {
+    printf 'driver_sha256=%s\n' "$(sha_of "$BIN/ntfs-3g")"
+    printf 'lib_sha256=%s\n' "$(sha_of "$LIB/$LIB_NAME")"
+    printf 'fuse_sha256=%s\n' "$(sha_of "$real")"
+    printf 'at=%s\n' "$(date '+%Y-%m-%d %H:%M')"
+  } > "$RECEIPT.new" && mv -f "$RECEIPT.new" "$RECEIPT"
+  reply 0 "b:proven=true" "s:proven_at=$(receipt_get at)"
+}
+
+# Volumes whose last write session never closed.
+cmd_sessions() {
+  local out="[" first=true f serial pid live
+  if [ -d "$SESSIONS" ]; then
+    for f in "$SESSIONS"/*; do
+      [ -f "$f" ] || continue
+      # A mount in flight, or one whose helper died: listed once, under its
+      # serial, unless the finished record is there to be listed instead.
+      case "$f" in *.pending) f="${f%.pending}"; [ -f "$f" ] && continue ;; esac
+      serial="$(basename "$f")"
+      valid_serial "$serial" || continue
+      pid="$(session_get "$serial" pid)"
+      live=false
+      # Live only if that pid is still an ntfs-3g process; a reused pid is not.
+      if alive "$pid" && ps -o args= -p "$pid" 2>/dev/null | grep -q 'ntfs-3g '; then live=true; fi
+      [ "$first" = true ] || out="$out,"
+      first=false
+      out="$out{\"serial\":\"$serial\",\"id\":\"$(jstr "$(session_get "$serial" id)")\",\"label\":\"$(jstr "$(session_get "$serial" label)")\",\"mount_point\":\"$(jstr "$(session_get "$serial" mount_point)")\",\"since\":\"$(jstr "$(session_get "$serial" since)")\",\"live\":$live}"
+    done
+  fi
+  reply 0 "r:sessions=$out]"
+}
+
+# ── entry ────────────────────────────────────────────────────────────────
+
+if [ -z "$DEV" ] && ! printf '%s' "$CALLER_UID" | grep -Eq '^[0-9]+$'; then
+  reply 2 "s:message=Run this through sudo from your own account, so it knows whose home folder to mount in."
+fi
+
+verb="${1:-}"
+[ $# -gt 0 ] && shift
+case "$verb" in
+  version)  cmd_version ;;
+  facts)    cmd_facts "$@" ;;
+  probe)    cmd_probe "$@" ;;
+  mount)    cmd_mount "$@" ;;
+  unmount)  cmd_unmount "$@" ;;
+  check)    cmd_check "$@" ;;
+  prove)    cmd_prove ;;
+  sessions) cmd_sessions ;;
+  *) reply 2 "s:message=Verbs: version, facts, probe, mount, unmount, check, prove, sessions." ;;
+esac

@@ -1,0 +1,47 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1024 1024" role="img">
+  <title>NTFSUtil</title>
+  <defs>
+    <linearGradient id="bg" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#4A93D6"/>
+      <stop offset="1" stop-color="#22508F"/>
+    </linearGradient>
+    <linearGradient id="drive" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#F7FAFD"/>
+      <stop offset="1" stop-color="#C9D6E6"/>
+    </linearGradient>
+    <linearGradient id="face" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#2B3A4E"/>
+      <stop offset="1" stop-color="#1A2533"/>
+    </linearGradient>
+    <linearGradient id="shield" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#5BD08A"/>
+      <stop offset="1" stop-color="#23955A"/>
+    </linearGradient>
+    <filter id="soft" filterUnits="userSpaceOnUse" x="0" y="0" width="1024" height="1024">
+      <feDropShadow dx="0" dy="18" stdDeviation="22" flood-color="#0B1E3A" flood-opacity="0.45"/>
+    </filter>
+  </defs>
+
+  <!-- macOS icon grid: 824 squircle centred on the 1024 canvas -->
+  <rect x="100" y="100" width="824" height="824" rx="185" fill="url(#bg)"/>
+
+  <!-- the external drive -->
+  <g filter="url(#soft)">
+    <rect x="212" y="330" width="600" height="330" rx="64" fill="url(#drive)"/>
+    <rect x="252" y="550" width="520" height="70" rx="22" fill="url(#face)"/>
+    <circle cx="300" cy="585" r="13" fill="#5BD08A"/>
+    <rect x="560" y="578" width="170" height="14" rx="7" fill="#45576E"/>
+    <rect x="252" y="372" width="300" height="18" rx="9" fill="#FFFFFF" opacity="0.8"/>
+  </g>
+
+  <!-- the safe-write shield with a pencil -->
+  <g filter="url(#soft)" transform="translate(600 560)">
+    <path d="M110 0 L210 36 V120 C210 196 160 246 110 266 C60 246 10 196 10 120 V36 Z"
+          fill="url(#shield)" stroke="#FFFFFF" stroke-width="14" stroke-linejoin="round"/>
+    <g transform="translate(110 132) rotate(-45)">
+      <rect x="-14" y="-74" width="28" height="112" rx="4" fill="#FFFFFF"/>
+      <path d="M-14 38 L14 38 L0 66 Z" fill="#FFFFFF"/>
+      <rect x="-14" y="-74" width="28" height="18" rx="4" fill="#E4F6EC"/>
+    </g>
+  </g>
+</svg>

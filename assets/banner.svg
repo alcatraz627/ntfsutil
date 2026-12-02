@@ -1,0 +1,109 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1280 320" role="img">
+  <title>NTFSUtil: read-write NTFS drives on macOS, written to only when the checks pass</title>
+  <defs>
+    <linearGradient id="sky" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0" stop-color="#0F2340"/>
+      <stop offset="1" stop-color="#173A66"/>
+    </linearGradient>
+    <linearGradient id="tile" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#4A93D6"/>
+      <stop offset="1" stop-color="#22508F"/>
+    </linearGradient>
+    <linearGradient id="drive" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#F7FAFD"/>
+      <stop offset="1" stop-color="#C9D6E6"/>
+    </linearGradient>
+    <style>
+      .title { font: 700 46px -apple-system, BlinkMacSystemFont, "SF Pro Display", "Helvetica Neue", Arial, sans-serif; fill: #FFFFFF; }
+      .tag   { font: 400 19px -apple-system, BlinkMacSystemFont, "SF Pro Text", "Helvetica Neue", Arial, sans-serif; fill: #A9C3E3; }
+      .chk   { font: 500 15px ui-monospace, "SF Mono", Menlo, monospace; fill: #D6E4F5; }
+      .small { font: 500 12px ui-monospace, "SF Mono", Menlo, monospace; fill: #7FA2CC; }
+      .tick  { opacity: .18; animation: tick 6s infinite; }
+      .t2 { animation-delay: .8s; } .t3 { animation-delay: 1.6s; } .t4 { animation-delay: 2.4s; }
+      @keyframes tick { 0%, 8% { opacity: .18; } 14%, 80% { opacity: 1; } 92%, 100% { opacity: .18; } }
+      .pkt { animation: flow 6s infinite linear; opacity: 0; }
+      .p2 { animation-delay: .35s; } .p3 { animation-delay: .7s; }
+      @keyframes flow {
+        0%, 52% { transform: translateX(0); opacity: 0; }
+        55% { opacity: 1; }
+        78% { transform: translateX(150px); opacity: 1; }
+        82%, 100% { transform: translateX(170px); opacity: 0; }
+      }
+      .led { animation: led 6s infinite; }
+      @keyframes led { 0%, 55% { fill: #E0A63A; } 58%, 82% { fill: #5BD08A; } 60%, 64%, 68%, 72%, 76% { fill: #2E7D4F; } 86%, 100% { fill: #E0A63A; } }
+      .lock { animation: lock 6s infinite; }
+      @keyframes lock { 0%, 50% { opacity: 1; } 56%, 84% { opacity: 0; } 90%, 100% { opacity: 1; } }
+      .open { animation: open 6s infinite; opacity: 0; }
+      @keyframes open { 0%, 50% { opacity: 0; } 56%, 84% { opacity: 1; } 90%, 100% { opacity: 0; } }
+      .grid { stroke: #FFFFFF; stroke-opacity: .04; }
+    </style>
+  </defs>
+
+  <rect width="1280" height="320" fill="url(#sky)"/>
+  <!-- faint grid -->
+  <g class="grid">
+    <path d="M0 80H1280M0 160H1280M0 240H1280M320 0V320M640 0V320M960 0V320"/>
+  </g>
+
+  <!-- left: the mark and the name -->
+  <g transform="translate(64 92)">
+    <rect width="136" height="136" rx="31" fill="url(#tile)"/>
+    <rect x="22" y="40" width="92" height="52" rx="11" fill="url(#drive)"/>
+    <rect x="29" y="74" width="78" height="11" rx="4" fill="#1F2B3B"/>
+    <circle cx="37" cy="79.5" r="2.6" fill="#5BD08A"/>
+  </g>
+  <text class="title" x="232" y="150">NTFSUtil</text>
+  <text class="tag" x="232" y="184">Read-write NTFS drives on macOS.</text>
+  <text class="tag" x="232" y="210">Written to only when the checks pass.</text>
+
+  <!-- middle: the checks a drive must pass, lighting up in turn -->
+  <g transform="translate(640 86)">
+    <text class="small" x="0" y="0">before any write</text>
+    <g opacity=".18" transform="translate(0 24)">
+      <animate attributeName="opacity" dur="6s" begin="0s" repeatCount="indefinite" values=".18;.18;1;1;.18;.18" keyTimes="0;.08;.14;.8;.92;1"/>
+      <circle cx="9" cy="9" r="9" fill="#5BD08A"/><path d="M4.5 9.5l3 3 6-6" stroke="#0F2340" stroke-width="2.4" fill="none" stroke-linecap="round" stroke-linejoin="round"/>
+      <text class="chk" x="28" y="14">driver proven</text>
+    </g>
+    <g opacity=".18" transform="translate(0 60)">
+      <animate attributeName="opacity" dur="6s" begin="0.8s" repeatCount="indefinite" values=".18;.18;1;1;.18;.18" keyTimes="0;.08;.14;.8;.92;1"/>
+      <circle cx="9" cy="9" r="9" fill="#5BD08A"/><path d="M4.5 9.5l3 3 6-6" stroke="#0F2340" stroke-width="2.4" fill="none" stroke-linecap="round" stroke-linejoin="round"/>
+      <text class="chk" x="28" y="14">not hibernated</text>
+    </g>
+    <g opacity=".18" transform="translate(0 96)">
+      <animate attributeName="opacity" dur="6s" begin="1.6s" repeatCount="indefinite" values=".18;.18;1;1;.18;.18" keyTimes="0;.08;.14;.8;.92;1"/>
+      <circle cx="9" cy="9" r="9" fill="#5BD08A"/><path d="M4.5 9.5l3 3 6-6" stroke="#0F2340" stroke-width="2.4" fill="none" stroke-linecap="round" stroke-linejoin="round"/>
+      <text class="chk" x="28" y="14">last session closed</text>
+    </g>
+    <g opacity=".18" transform="translate(0 132)">
+      <animate attributeName="opacity" dur="6s" begin="2.4s" repeatCount="indefinite" values=".18;.18;1;1;.18;.18" keyTimes="0;.08;.14;.8;.92;1"/>
+      <circle cx="9" cy="9" r="9" fill="#5BD08A"/><path d="M4.5 9.5l3 3 6-6" stroke="#0F2340" stroke-width="2.4" fill="none" stroke-linecap="round" stroke-linejoin="round"/>
+      <text class="chk" x="28" y="14">unmount before sleep</text>
+    </g>
+  </g>
+
+  <!-- right: writes flow into the drive once every check has passed -->
+  <g transform="translate(880 0)">
+    <path d="M0 164H170" stroke="#2C4D78" stroke-width="2" stroke-dasharray="4 6"/>
+    <rect x="0" y="157" width="22" height="14" rx="3" fill="#4A93D6" opacity="0"><animate attributeName="opacity" dur="6s" begin="0s" repeatCount="indefinite" values="0;0;1;1;0;0" keyTimes="0;.52;.55;.78;.82;1"/><animateTransform attributeName="transform" type="translate" dur="6s" begin="0s" repeatCount="indefinite" values="0 0;0 0;150 0;170 0;170 0" keyTimes="0;.52;.78;.82;1"/></rect>
+    <rect x="0" y="157" width="22" height="14" rx="3" fill="#6FB0EA" opacity="0"><animate attributeName="opacity" dur="6s" begin="0.35s" repeatCount="indefinite" values="0;0;1;1;0;0" keyTimes="0;.52;.55;.78;.82;1"/><animateTransform attributeName="transform" type="translate" dur="6s" begin="0.35s" repeatCount="indefinite" values="0 0;0 0;150 0;170 0;170 0" keyTimes="0;.52;.78;.82;1"/></rect>
+    <rect x="0" y="157" width="22" height="14" rx="3" fill="#4A93D6" opacity="0"><animate attributeName="opacity" dur="6s" begin="0.7s" repeatCount="indefinite" values="0;0;1;1;0;0" keyTimes="0;.52;.55;.78;.82;1"/><animateTransform attributeName="transform" type="translate" dur="6s" begin="0.7s" repeatCount="indefinite" values="0 0;0 0;150 0;170 0;170 0" keyTimes="0;.52;.78;.82;1"/></rect>
+
+    <g transform="translate(180 96)">
+      <rect width="180" height="136" rx="22" fill="url(#drive)"/>
+      <rect x="14" y="92" width="152" height="28" rx="9" fill="#1F2B3B"/>
+      <circle cx="32" cy="106" r="6" fill="#E0A63A"><animate attributeName="fill" dur="6s" repeatCount="indefinite" calcMode="discrete" values="#E0A63A;#5BD08A;#2E7D4F;#5BD08A;#2E7D4F;#5BD08A;#E0A63A" keyTimes="0;.56;.62;.66;.72;.76;.86"/></circle>
+      <rect x="96" y="102" width="56" height="7" rx="3.5" fill="#45576E"/>
+      <rect x="16" y="18" width="92" height="8" rx="4" fill="#FFFFFF" opacity=".85"/>
+      <!-- read-only lock, swapped for a pencil while writing -->
+      <g transform="translate(76 36)"><animate attributeName="opacity" dur="6s" repeatCount="indefinite" values="1;1;0;0;1;1" keyTimes="0;.5;.56;.84;.9;1"/>
+        <rect x="0" y="16" width="28" height="22" rx="5" fill="#45576E"/>
+        <path d="M6 16v-6a8 8 0 0 1 16 0v6" stroke="#45576E" stroke-width="5" fill="none"/>
+      </g>
+      <g opacity="0" transform="translate(90 58) rotate(-45)"><animate attributeName="opacity" dur="6s" repeatCount="indefinite" values="0;0;1;1;0;0" keyTimes="0;.5;.56;.84;.9;1"/>
+        <rect x="-6" y="-24" width="12" height="36" rx="2" fill="#2E7D4F"/>
+        <path d="M-6 12h12l-6 11z" fill="#2E7D4F"/>
+      </g>
+    </g>
+    <text class="small" x="196" y="262">read-only until it passes<animate attributeName="opacity" dur="6s" repeatCount="indefinite" values="1;1;0;0;1;1" keyTimes="0;.5;.56;.84;.9;1"/></text><text class="small" x="214" y="262" fill="#5BD08A" opacity="0">writing, safely<animate attributeName="opacity" dur="6s" repeatCount="indefinite" values="0;0;1;1;0;0" keyTimes="0;.5;.56;.84;.9;1"/></text>
+  </g>
+</svg>

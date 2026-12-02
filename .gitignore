@@ -10,4 +10,10 @@ vendor/
 # neither means anything to anyone else.
 state/
 
+# The built app and the pictures of it. Rebuilt by app/build.sh and app/snapshots.sh.
+app/build/
+
+# Working notes from the tools used to plan and review changes.
+.claude/
+
 .DS_Store

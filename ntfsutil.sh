@@ -187,6 +187,22 @@ driver_proven() {
 
 proof_date() { jq -r '.at // "an unknown date"' "$PROOF_FILE" 2>/dev/null; }
 
+# Is this target a disk image, which the receipt gate lets through because an
+# image is where an unproven driver is meant to be exercised?
+#
+# NTFSUTIL_NO_IMAGE_EXEMPTION=1 answers no for everything. It can only make the
+# gate stricter, and exists so a test can watch the gate refuse without needing
+# a physical drive to refuse on.
+image_exempt() {
+  [ "${NTFSUTIL_NO_IMAGE_EXEMPTION:-}" = "1" ] && return 1
+  [ "$1" = "Disk Image" ]
+}
+
+# The optional pieces: the privileged helper, the menu bar app, the health
+# check, and the two functions that route a real drive through the helper.
+# shellcheck source=setup.sh
+source "$SELF_DIR/setup.sh"
+
 # ── confirm gate: warnings are printed, then answered; -f answers yes ─────
 
 # A warning is information the human weighs, never a refusal by itself.
@@ -381,7 +397,7 @@ cmd_status() {
 # ── mount ────────────────────────────────────────────────────────────────
 
 cmd_mount() {
-  local id="" mountpoint="" mode="ro" force=false dry=false
+  local id="" mountpoint="" mode="ro" force=false dry=false accept_risk=false
   local positional=()
   while [ $# -gt 0 ]; do
     case "$1" in
@@ -389,6 +405,7 @@ cmd_mount() {
       --ro) mode="ro" ;;
       -f|--force) force=true ;;
       -n|--dry-run) dry=true ;;
+      --accept-risk) accept_risk=true ;;
       -h|--help) usage_mount; exit 0 ;;
       -*) die "Unknown option: $1" ;;
       *) positional+=("$1") ;;
@@ -461,7 +478,7 @@ cmd_mount() {
     # and it is what selftest.sh writes to. Gating it would mean the test that
     # opens the gate could never run. Announced rather than silent, so the
     # exemption cannot be mistaken for the gate having passed.
-    if [ "$bus_protocol" = "Disk Image" ]; then
+    if image_exempt "$bus_protocol"; then
       note "Target is a disk image, so the driver-proof gate does not apply."
     elif driver_proven; then
       note "Driver proven on this machine by selftest on $(proof_date)."
@@ -504,7 +521,7 @@ cmd_mount() {
     dry_check "mount point's parent directory is writable" test -w "$(dirname "$mountpoint")"
     dry_check "diskutil can read this disk" diskutil info "$id"
     if [ "$mode" = "rw" ]; then
-      if [ "$bus_protocol" = "Disk Image" ]; then
+      if image_exempt "$bus_protocol"; then
         ok "disk image, so the driver-proof gate does not apply"
       elif driver_proven; then
         ok "driver proven on this machine by selftest on $(proof_date)"
@@ -525,6 +542,14 @@ cmd_mount() {
     confirm_or_refuse "Mount '$vol_name' ($id) $mode at $mountpoint?" "$force" "${warnings[@]}"
   else
     confirm_or_refuse "Mount '$vol_name' ($id) $mode at $mountpoint?" "$force"
+  fi
+
+  # With the helper installed, a real drive goes through it: no password, and
+  # the same refusals the app gets. A disk image and a mount point chosen by
+  # hand stay on the direct path below, which the helper does not offer.
+  if [ "$bus_protocol" != "Disk Image" ] && [ -z "${positional[1]:-}" ] && helper_usable; then
+    helper_mount "$id" "$mode" "$accept_risk" "$vol_name"
+    return 0
   fi
 
   if [ -n "$native_mp" ]; then
@@ -583,6 +608,13 @@ cmd_unmount() {
     return
   fi
   [ -n "$target" ] || { usage_unmount; exit 1; }
+
+  # With the helper installed, an ntfs-3g mount of a real drive is unmounted
+  # through it, so its session record is closed and no password is asked. The
+  # macOS read-only mount and disk images carry on down the direct path.
+  if [[ "$target" =~ ^(/dev/)?disk[0-9]+(s[0-9]+)*$ ]] && helper_usable; then
+    if helper_unmount "${target#/dev/}" "$force"; then return 0; fi
+  fi
 
   local mp="$target"
   # Allow nested identifier shapes (diskNsMsK etc, seen on some
@@ -700,7 +732,8 @@ cmd_off() {
   # unmounts that, leaving the read-write mount live and looking like it worked.
   local mp; mp="$(driver_mountpoint "$id" || true)"
   [ -n "$mp" ] || mp="$(state_get_mountpoint "$id")"
-  if [ -n "$mp" ] && is_live_mount "$mp"; then
+  # By identifier when the helper is there, so the unmount goes through it.
+  if [ -n "$mp" ] && is_live_mount "$mp" && ! helper_usable; then
     cmd_unmount "$mp" "$@"
     return 0
   fi
@@ -736,7 +769,7 @@ cmd_overview() {
 
 # ── help ─────────────────────────────────────────────────────────────────
 
-usage_mount()   { echo "Usage: ntfsutil mount <identifier> [mountpoint] [--ro|--rw] [-n] [-f]"; }
+usage_mount()   { echo "Usage: ntfsutil mount <identifier> [mountpoint] [--ro|--rw] [-n] [-f] [--accept-risk]"; }
 usage_unmount() { echo "Usage: ntfsutil unmount <identifier|mountpoint>|--all [-f]"; }
 
 usage() {
@@ -757,6 +790,13 @@ ${C_YEL}EVERY TIME AFTER${C_RST}  plug the drive in, then
   None of these take a disk identifier. With one NTFS drive connected they
   resolve it; with several they ask which. On a healthy mount the only
   question you are asked is sudo's, which no wrapper can remove.
+
+${C_YEL}AUTOMATIC MOUNTING${C_RST}  a menu bar app and a manager window
+     ntfsutil app install         build and install the app, starting at login
+     ntfsutil install-helper      one password, once: lets drives mount without one
+     ntfsutil doctor              what is in place, what is not, and the fix for each
+     ntfsutil uninstall-helper    remove the helper and its sudoers rule
+     ntfsutil app uninstall       remove the app and its login entry
 
 ${C_YEL}FULL USAGE${C_RST}
   ntfsutil scan   [--json]
@@ -822,6 +862,10 @@ main() {
     status)  cmd_status "$@" ;;
     mount)   cmd_mount "$@" ;;
     unmount) cmd_unmount "$@" ;;
+    install-helper)   cmd_install_helper ;;
+    uninstall-helper) cmd_uninstall_helper ;;
+    app)     cmd_app "$@" ;;
+    doctor)  cmd_doctor ;;
     "")      cmd_overview ;;
     -h|--help) usage ;;
     *) die "Unknown command: $cmd (see 'ntfsutil -h')" ;;

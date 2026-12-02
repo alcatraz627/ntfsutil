@@ -1,28 +1,20 @@
 <p align="center">
-  <img src=".github/readme/banner.svg" alt="Ntfsutil banner: read-write NTFS on macOS, one command" width="100%">
-</p>
-
-<h1 align="center"><img src=".github/readme/favicon.svg" alt="" width="32" height="32"> ntfsutil</h1>
-
-<p align="center">
-  Mount external NTFS drives read-write on macOS, in one command, without clicking past a warning.
+  <img src="assets/banner.svg" alt="NTFSUtil: read-write NTFS drives on macOS, written to only when the checks pass" width="100%">
 </p>
 
 <p align="center">
-  <img src="https://img.shields.io/badge/platform-macOS-lightgrey" alt="Platform: macOS">
+  Mount external NTFS drives read-write on macOS, from the menu bar or one command, without clicking past a warning.
+</p>
+
+<p align="center">
+  <img src="https://img.shields.io/github/v/release/alcatraz627/ntfsutil" alt="Latest release">
+  <img src="https://img.shields.io/badge/platform-macOS%2014%2B-lightgrey" alt="Platform: macOS 14 or later">
   <img src="https://img.shields.io/badge/shell-bash-4EAA25" alt="Shell: bash">
   <img src="https://img.shields.io/badge/license-MIT-green" alt="License: MIT">
   <img src="https://img.shields.io/badge/shellcheck-clean-brightgreen" alt="shellcheck: clean">
 </p>
 
 ---
-
-<details>
-<summary>Riddle answer</summary>
-
-ntfsutil selftest: it writes 8 MB through your exact ntfs-3g binary onto a throwaway image, so proving the driver needs no password and never touches a real drive.
-
-</details>
 
 ## About
 
@@ -44,7 +36,41 @@ receipt keyed to the driver's hash. After that, `ntfsutil rw` just mounts,
 silently, because the question was already answered. Rebuild the driver and the
 receipt lapses on its own.
 
-## Quick start
+## The menu bar app
+
+<img src="assets/icon.svg" alt="" width="64" align="right">
+
+NTFSUtil.app sits in the menu bar. When you plug in a drive, it mounts it for
+writing. Before the Mac sleeps, it unmounts the drive, and it tells you when the
+drive is safe to unplug.
+
+- **Hover** over the icon to see each drive's state.
+- **Click** for a panel with each drive, the reason when it is not writable, the
+  actions that apply, and an Auto-mount switch.
+- **Manager window:** every drive, every action, a log of what happened and why,
+  and setup.
+
+```bash
+ntfsutil app install        # build and install the app. No password.
+ntfsutil install-helper     # one password, once. Lets drives mount without one.
+ntfsutil doctor             # what is in place, what is not, and the fix for each
+```
+
+A drive is written to only when its checks pass:
+
+- the driver is proven
+- Windows is not hibernated on it
+- Windows has not flagged it
+- its last write session closed properly
+
+Otherwise it stays read-only and the app says why. A drive pulled out mid-write
+stays read-only next time until you decide. [The menu bar app](docs/menu-bar-app.md)
+walks through every part.
+
+If the repo folder has moved and nothing runs, `bash relink.sh` repairs the
+driver's library path.
+
+## Quick start (command line)
 
 ```bash
 git clone https://github.com/alcatraz627/ntfsutil.git
@@ -100,6 +126,9 @@ matters.
 
 | Document | What it covers |
 |---|---|
+| [The menu bar app](docs/menu-bar-app.md) | The icon, the hover card, the panel, the manager window, and quitting with a drive open |
+| [Automatic mounting](docs/automatic-mounting.md) | The app, the rule for each drive, what has to be true before a write, and what happens in each situation |
+| [The root helper](docs/root-helper.md) | What `install-helper` grants, the rules the helper enforces, and what each of its answers means |
 | [Safety model](docs/safety-model.md) | Why a warning is not a gate, what the receipt proves, the two tiers of refusal, and why the running process is trusted over the state file |
 | [Architecture](docs/architecture.md) | How the pieces fit, what a mount actually does step by step, where the three sources of truth disagree |
 | [Building ntfs-3g](docs/building-ntfs-3g.md) | The build that works on Apple Silicon, including the three traps that each cost an hour |
