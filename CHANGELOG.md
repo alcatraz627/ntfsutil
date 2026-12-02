@@ -4,6 +4,8 @@ Newest first. Versions match `VERSION` and the GitHub release tags.
 
 ## Unreleased
 
+## 1.3.0 (2026-12-03)
+
 ### Added
 - A standard menu bar while the manager window is open: Cmd-Q quits, Cmd-W
   closes the window, Cmd-H hides, Cmd-, opens Setup, and copy and paste work in
