@@ -104,6 +104,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
             w.isReleasedWhenClosed = false
             w.delegate = self
             w.setFrameAutosaveName("manager")
+            DockPresence.decorate(w)
             w.center()
             window = w
         }

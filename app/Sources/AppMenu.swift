@@ -79,6 +79,14 @@ enum AppMenu {
 /// A menu bar app stays out of them until it opens a window, then joins them
 /// so the window can be switched to, and leaves again once no window is open.
 enum DockPresence {
+    /// Show the app's icon beside the window title, the way document windows
+    /// show theirs. Call once when the window is made.
+    @MainActor
+    static func decorate(_ window: NSWindow) {
+        window.representedURL = Bundle.main.bundleURL
+        window.standardWindowButton(.documentIconButton)?.image = NSApp.applicationIconImage
+    }
+
     @MainActor
     static func windowOpened() {
         NSApp.setActivationPolicy(.regular)
