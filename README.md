@@ -122,6 +122,17 @@ matters.
 | `jq`, `python3` | reading disk facts as JSON rather than scraping `diskutil` output |
 | `coreutils` | optional, only for human-readable sizes; without it sizes print as bytes |
 
+## Develop and test
+
+```bash
+bash app/build.sh             # build the app
+bash tests/helper.sh          # the root helper, on image files
+bash tests/scenarios.sh       # scripted situations through the real app logic
+```
+
+[AGENTS.md](AGENTS.md) lists every suite, the snapshot command and the release
+steps. Changes are in [CHANGELOG.md](CHANGELOG.md).
+
 ## Documentation
 
 | Document | What it covers |

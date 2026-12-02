@@ -1,0 +1,33 @@
+# Changelog
+
+Newest first. Versions match `VERSION` and the GitHub release tags.
+
+## Unreleased
+
+### Added
+- A standard menu bar while the manager window is open: Cmd-Q quits, Cmd-W
+  closes the window, Cmd-H hides, Cmd-, opens Setup, and copy and paste work in
+  text fields.
+- Clicking the Dock icon with the window closed opens it again.
+- `AGENTS.md`, the setup guide for working on the repo.
+
+## 1.2.0 (2026-12-03)
+
+### Added
+- The menu bar app: an icon with the drives' state, a hover card, a panel of
+  everyday actions, and a manager window with Drives, Activity and Setup.
+- Automatic mounting with a rule per drive: ask, read and write, read only, or
+  ignore.
+- The root helper (`ntfsutil install-helper`): one password at setup, none after.
+- A record of unfinished writes, so a drive pulled out mid-write stays read-only
+  until you decide.
+- App icon, animated README banner, and docs for the app and the helper.
+
+### Fixed
+- The self-test failed every time it ran as root. It looked for its mount under
+  `/var`, which the mount table lists as `/private/var`.
+
+## Earlier
+
+The command line tool: `ntfsutil rw`, `ro`, `off`, `selftest`, and the receipt
+that lets a proven driver mount without a warning.

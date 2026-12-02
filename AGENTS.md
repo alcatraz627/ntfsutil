@@ -1,0 +1,61 @@
+# NTFSUtil agent guide
+
+Reader: an agent about to change this repo.
+
+NTFSUtil mounts external NTFS drives read-write on macOS. It writes to a drive
+only when the driver has proven itself and the drive is healthy. The owner's
+primary backup drive is NTFS, so a mistake here can destroy irreplaceable data.
+
+## Layout
+
+| Part | Code | Job |
+|---|---|---|
+| CLI | `ntfsutil.sh`, `disklib.py`, `selftest.sh` | The commands people type: `rw`, `ro`, `off`, `selftest`, `scan` |
+| Menu bar app | `app/Sources/` | Watches disks, decides, and shows the icon, panel and manager window |
+| Decisions | `app/Sources/Engine.swift` | Pure functions: what to do with a drive in each situation |
+| Actions | `app/Sources/Coordinator.swift` | Runs the decisions through the helper and keeps state |
+| Root helper | `root/ntfsutil-root` | The only code that runs as root, with a fixed list of verbs |
+| Setup | `setup.sh` | `install-helper`: copies the helper and driver, writes one sudoers line |
+| Driver | `vendor/` (not tracked) | ntfs-3g, built locally; see `docs/building-ntfs-3g.md` |
+
+## Build, run, test
+
+```bash
+bash app/build.sh                      # build app/build/NTFSUtil.app
+bash ntfsutil.sh app install           # build, install to ~/Applications, start at login
+bash tests/helper.sh                   # the root helper, in dev mode on image files
+bash tests/cli-parity.sh               # the CLI
+bash tests/scenarios.sh                # scripted situations through the real coordinator
+bash tests/live-app.sh                 # the real app against real disk events (stop the app first)
+app/build/NTFSUtil.app/Contents/MacOS/NTFSUtil --probe-engine     # the decision table
+app/build/NTFSUtil.app/Contents/MacOS/NTFSUtil --snapshot out.png --fixture <name> --view menu|hover|drives|activity|setup [--light]
+```
+
+`--list-fixtures` lists every state a snapshot can draw. To stop the installed
+app before `live-app.sh`, run
+`launchctl bootout gui/$(id -u)/io.github.alcatraz627.ntfsutil`
+
+## Before calling a change done
+
+1. Run the suites the change touches. Run all of them for a change to the
+   helper, the engine or the coordinator.
+2. For a UI change, read snapshots in dark and light, then look at the real
+   panel and window. A snapshot cannot show the translucent backdrop.
+3. A change to anything that runs as root also needs `install-helper` run again
+   and `sudo -n /Library/PrivilegedHelperTools/ntfsutil/ntfsutil-root version`
+   to report `proven: true`.
+
+## Release
+
+Bump `VERSION`, add the `CHANGELOG.md` entry, run every suite, commit and push,
+then `gh release create vX.Y.Z --notes-file <notes>`. There is no binary
+download: the driver is GPLv2 and built on each machine.
+
+## Constraints
+
+- Never run a repair on a real drive: no `ntfsfix` without `-n`.
+- Read-only is the default. A refusal is the safe answer when unsure.
+- Match mount points by their resolved path. `/var` and `/tmp` are links, and
+  the mount table lists `/private/...`.
+- The app follows the shared Mac app standard:
+  `~/.claude/features/macos-menubar-widget.md` §15.

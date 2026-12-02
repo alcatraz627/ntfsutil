@@ -37,6 +37,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
         co.notify = { [weak self] title, body in self?.post(title, body) }
 
         status = StatusController(co: co) { [weak self] tab in self?.showManager(tab) }
+        AppMenu.install(appName: "NTFSUtil", settings: (self, #selector(openSettings)))
 
         DistributedNotificationCenter.default().addObserver(forName: .init("io.github.alcatraz627.ntfsutil.show"), object: nil, queue: .main) { [weak self] _ in
             Task { @MainActor in self?.showManager(.drives) }
@@ -107,14 +108,21 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
             window = w
         }
         Task { await co.refreshSetup(); await co.tick() }
-        NSApp.setActivationPolicy(.regular)
-        NSApp.activate(ignoringOtherApps: true)
+        DockPresence.windowOpened()
         window?.makeKeyAndOrderFront(nil)
     }
 
+    @objc private func openSettings() { showManager(.setup) }
+
     func windowWillClose(_ notification: Notification) {
         // Back to a menu-bar-only app, with no Dock icon.
-        NSApp.setActivationPolicy(.accessory)
+        DockPresence.windowClosed()
+    }
+
+    /// Clicking the Dock icon with the window closed opens it again.
+    func applicationShouldHandleReopen(_ sender: NSApplication, hasVisibleWindows: Bool) -> Bool {
+        if !hasVisibleWindows { showManager(.drives) }
+        return true
     }
 
     // ── Quitting ────────────────────────────────────────────────────────────
