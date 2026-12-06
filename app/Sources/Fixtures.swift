@@ -12,7 +12,7 @@ import SwiftUI
 
 @MainActor
 enum Snapshot {
-    static func write(fixture: String, view: String, dark: Bool, to out: String) -> Bool {
+    static func write(fixture: String, view: String, dark: Bool, hint: String = "", to out: String) -> Bool {
         guard let co = Fixtures.make(fixture) else {
             print("unknown fixture \(fixture). Try --list-fixtures")
             return false
@@ -21,8 +21,9 @@ enum Snapshot {
         let content: AnyView
         switch view {
         // The hanging surfaces sit on a desktop-grey backdrop so their rounded edge and shadow line show.
-        case "menu": content = AnyView(MenuPanel(co: co).panelSurface().padding(14).background(Color.gray.opacity(0.35)))
+        case "menu": content = AnyView(MenuPanel(co: co, hint: hint).panelSurface().padding(14).background(Color.gray.opacity(0.35)))
         case "hover": content = AnyView(HoverSummary(co: co).panelSurface().padding(14).background(Color.gray.opacity(0.35)))
+        case "quit": content = AnyView(QuitNotice(wait: Coordinator.exitWait).padding(14).background(Color.gray.opacity(0.35)))
         case "activity": state.tab = .activity; content = AnyView(manager(co, state))
         case "setup": state.tab = .setup; content = AnyView(manager(co, state))
         default: state.tab = .drives; content = AnyView(manager(co, state))
@@ -55,7 +56,9 @@ enum Fixtures {
     nonisolated static let names = ["empty", "healthy", "read-only-by-choice", "new-drive", "hibernated", "dirty", "unclosed-session",
                         "unclosed-checked", "files-open", "mounting", "unmounting-slow", "safe-to-unplug", "setup-missing",
                         "driver-unproven", "self-test-failed", "two-drives", "paused", "long-label", "driver-stopped",
-                        "not-responding", "native-busy", "write-protected", "clone", "large-text"]
+                        "not-responding", "native-busy", "write-protected", "clone", "large-text",
+                        "checking-helper", "helper-late", "drive-arriving", "mounting-long", "ejecting", "eject-queued",
+                        "quick-checking", "self-testing", "waking"]
 
     private static func facts(_ id: String = "disk4s1", _ label: String = "Elements", size: Int64 = 2_000_398_934_016,
                               native: String? = nil) -> VolumeFacts {
@@ -97,6 +100,9 @@ enum Fixtures {
         var detail = ready
         var paused = false
         var testFailure: String?
+        var checked = true, late = false, checking = false
+        var arriving: [String: String] = [:]
+        var selfTestSince: Date?
         let tb: Int64 = 1_000_000_000_000
 
         switch name {
@@ -117,7 +123,28 @@ enum Fixtures {
             drives = [drive(.writable(mountPoint: home), free: tb) {
                 $0.failure = "Files on the drive are still open in Preview (4412), mds (512). Close them and try again."
             }]
-        case "mounting": drives = [drive(.mounting) { $0.busySince = Date() }]
+        case "mounting": drives = [drive(.mounting) { $0.startWork("Mounting", limit: Coordinator.mountLimit) }]
+        case "mounting-long":
+            drives = [drive(.mounting) { $0.startWork("Mounting", limit: Coordinator.mountLimit); $0.busySince = Date().addingTimeInterval(-14) }]
+        case "ejecting":
+            drives = [drive(.unmounting) { $0.startWork("Ejecting", limit: Coordinator.ejectLimit) }]
+        case "eject-queued":
+            drives = [drive(.unmounting) { $0.startWork("Unmounting", limit: 70) },
+                      drive(.writable(mountPoint: "/Users/you/ntfs-Media"), id: "disk5s2", label: "Media", free: tb) { $0.queued = true }]
+        case "quick-checking":
+            drives = [drive(.readOnly(.unclosedSession)) {
+                $0.sessionOpen = true
+                $0.startWork("Checking the drive", limit: Coordinator.checkLimit)
+                $0.busySince = Date().addingTimeInterval(-37)
+            }]
+        case "checking-helper": checked = false; setup = SetupState(); detail = HelperReply(code: HelperCode.notInstalled)
+        case "helper-late": late = true; setup = SetupState(); detail = HelperReply(code: HelperCode.notInstalled)
+        case "drive-arriving": arriving = ["disk4s1": "Elements"]
+        case "self-testing":
+            setup.driverProven = false; detail.proven = false; detail.provenAt = ""
+            selfTestSince = Date().addingTimeInterval(-14)
+            drives = [drive(.readOnly(.driverUnproven))]
+        case "waking": checking = true; drives = [drive(.writable(mountPoint: home), free: 1_240 * 1_000_000_000)]
         case "unmounting-slow":
             drives = [drive(.unmounting) { $0.failure = "The drive is unmounted but still finishing its writes. Do not unplug it yet." }]
         case "safe-to-unplug": drives = [drive(.safeToUnplug)]
@@ -151,7 +178,8 @@ enum Fixtures {
         default: return nil
         }
         co.applyFixture(drives: drives, setup: setup, detail: detail, paused: paused,
-                        activity: name == "empty" ? [] : log, known: name == "empty" ? [] : known, selfTestFailure: testFailure)
+                        activity: name == "empty" ? [] : log, known: name == "empty" ? [] : known, selfTestFailure: testFailure,
+                        checked: checked, late: late, arriving: arriving, selfTestSince: selfTestSince, checking: checking)
         return co
     }
 }

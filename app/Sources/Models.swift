@@ -99,11 +99,36 @@ enum Blocker: String, Codable, Equatable {
         }
     }
 
+    /// The state in a few words, for the tooltip on the state chip.
+    var short: String {
+        switch self {
+        case .setupMissing: return "Read-only until setup is finished"
+        case .setupOutdated: return "Read-only until the helper is updated"
+        case .driverUnproven: return "Read-only until the driver passes its self-test"
+        case .fuseMissing: return "Read-only until FUSE-T is installed"
+        case .fuseUnsafe: return "Read-only until FUSE-T is reinstalled"
+        case .unclosedSession: return "Read-only, its last write session never closed"
+        case .unreadable: return "Read-only, the drive could not be examined"
+        case .twinMounted: return "Read-only, a clone is open for writing"
+        case .writeProtected: return "Read-only, the drive is write-protected"
+        case .hibernated: return "Read-only, Windows left it hibernated"
+        case .dirty: return "Read-only, Windows marked it as needing a check"
+        case .nativeBusy: return "Read-only, macOS is still using the drive"
+        case .mountFailed: return "Read-only, the last mount for writing failed"
+        case .mountPointUnusable: return "Read-only, its mount folder cannot be used"
+        case .paused: return "Read-only while auto-mount is off"
+        case .awaitingAnswer: return "New drive, waiting for your choice of rule"
+        case .heldByOwner: return "Read-only because you unmounted it"
+        case .notResponding: return "The drive has stopped answering"
+        case .driverStopped: return "Read-only, the driver stopped unexpectedly"
+        }
+    }
+
     /// What clears it.
     var fix: String {
         switch self {
         case .setupMissing, .setupOutdated: return "Open Setup and run the one command shown there."
-        case .driverUnproven: return "Run the self-test from Setup. It takes a few seconds and uses a temporary file."
+        case .driverUnproven: return "Run the self-test from Setup. It uses a temporary file."
         case .fuseMissing: return "Install FUSE-T from fuse-t.org, then run the self-test."
         case .fuseUnsafe: return "Reinstall FUSE-T so its files belong to the system."
         case .unclosedSession: return "Check it on Windows with chkdsk if it matters. A quick check is offered here, and you can still mount it for writing by choice."

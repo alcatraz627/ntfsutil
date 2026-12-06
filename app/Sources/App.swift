@@ -64,6 +64,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
         disks?.onDisappear = { [weak self] id in
             Task { @MainActor in await self?.co.diskDisappeared(id) }
         }
+        disks?.onSeen = { [weak self] facts in
+            Task { @MainActor in self?.co.diskSeen(facts) }
+        }
+        disks?.onSeenGone = { [weak self] id in
+            Task { @MainActor in self?.co.diskSeenGone(id) }
+        }
         disks?.start()
 
         power.onWillSleep = { [weak self] allow in
@@ -73,7 +79,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
             }
         }
         power.onDidWake = { [weak self] in
-            // Drives take a moment to come back after wake.
+            // Drives take a moment to come back after wake. Until they are
+            // looked at again, what is shown is the state from before sleep.
+            Task { @MainActor in self?.co.wakeBegan() }
             DispatchQueue.main.asyncAfter(deadline: .now() + 4) { Task { @MainActor in await self?.co.didWake() } }
         }
         power.start()
@@ -146,8 +154,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
             }
         }
         // Shutdown, restart, logout, or "Unmount and quit": unmount first.
+        // The alert has closed and the app is still alive for a while, so say so.
+        let notice = QuitNotice.Panel(wait: Coordinator.exitWait)
+        notice.showSoon()
         Task {
-            await co.unmountAllForExit()
+            await co.unmountAllForExit(wait: Coordinator.exitWait)
+            notice.close()
             self.quitConfirmed = true
             NSApp.reply(toApplicationShouldTerminate: true)
         }

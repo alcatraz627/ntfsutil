@@ -20,11 +20,14 @@ for fixture in $("$BIN" --list-fixtures); do
     count=$((count + 2))
   done
 done
-for fixture in healthy empty setup-missing driver-unproven self-test-failed; do
+for fixture in healthy empty setup-missing driver-unproven self-test-failed checking-helper helper-late self-testing; do
   for view in setup activity; do
     "$BIN" --snapshot "$OUT/$fixture-$view-dark.png" --fixture "$fixture" --view "$view" >/dev/null
     "$BIN" --snapshot "$OUT/$fixture-$view-light.png" --fixture "$fixture" --view "$view" --light >/dev/null
     count=$((count + 2))
   done
 done
+"$BIN" --snapshot "$OUT/quit-notice-dark.png" --fixture healthy --view quit >/dev/null
+"$BIN" --snapshot "$OUT/quit-notice-light.png" --fixture healthy --view quit --light >/dev/null
+count=$((count + 2))
 echo "wrote $count pictures to $OUT"

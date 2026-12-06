@@ -5,7 +5,7 @@
 //
 //   --probe-engine                       the table of decision cases
 //   --sim <folder> <script>              a scripted scenario on image files
-//   --snapshot <out.png> --fixture <name> [--view menu|drives|activity|setup] [--light] [--size sm|md|lg]
+//   --snapshot <out.png> --fixture <name> [--view menu|hover|drives|activity|setup|quit] [--light] [--size sm|md|lg] [--hint <text>]
 //   --list-fixtures
 
 import AppKit
@@ -51,7 +51,7 @@ if let out = argAfter("--snapshot") {
     if let s = argAfter("--size"), let size = UISize(rawValue: s) { UIScale.override = size }
     let ok = MainActor.assumeIsolated {
         Snapshot.write(fixture: argAfter("--fixture") ?? "healthy", view: argAfter("--view") ?? "drives",
-                       dark: !args.contains("--light"), to: out)
+                       dark: !args.contains("--light"), hint: argAfter("--hint") ?? "", to: out)
     }
     print(ok ? "wrote \(out)" : "snapshot failed")
     exit(ok ? 0 : 1)

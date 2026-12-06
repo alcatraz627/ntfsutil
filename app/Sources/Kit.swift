@@ -140,14 +140,17 @@ struct KitButton: View {
     let title: String
     let symbol: String
     var role: Tone = .quiet
+    /// What clicking does, said once. Nil when the label already says it.
     var help: String? = nil
     /// Show the icon alone. The title then lives in the tooltip and the label.
     var iconOnly = false
     let action: () -> Void
     @State private var hover = false
     @Environment(\.isEnabled) private var enabled
+    @Environment(\.disabledReason) private var reason
 
     var body: some View {
+        let said = help ?? (iconOnly ? title : nil)
         Button(action: action) {
             HStack(spacing: sc(5)) {
                 Image(systemName: symbol).font(.kitIcon(11.5, weight: .medium))
@@ -160,8 +163,114 @@ struct KitButton: View {
         }
         .buttonStyle(.plain)
         .onHover { hover = $0 }
-        .help(help ?? title)
+        .tip(enabled ? said : (reason ?? said))
         .accessibilityLabel(title)
+    }
+}
+
+// ── Tooltips ────────────────────────────────────────────────────────────────
+//
+// A window shows a tooltip with `.help`. The menu panel is a non-activating
+// panel, where macOS never shows one, so there the same phrase goes to the
+// hint line at the foot of the panel. `tip` picks the right one from where the
+// view sits, so a control says its phrase once and works in both places.
+
+private struct HintSinkKey: EnvironmentKey { static let defaultValue: Binding<String>? = nil }
+private struct DisabledReasonKey: EnvironmentKey { static let defaultValue: String? = nil }
+
+extension EnvironmentValues {
+    /// Set by the panel. Where it is present, tooltips go to its hint line.
+    var hintSink: Binding<String>? {
+        get { self[HintSinkKey.self] }
+        set { self[HintSinkKey.self] = newValue }
+    }
+    /// Why the buttons below are disabled, said in place of their usual phrase.
+    var disabledReason: String? {
+        get { self[DisabledReasonKey.self] }
+        set { self[DisabledReasonKey.self] = newValue }
+    }
+}
+
+struct Tip: ViewModifier {
+    let text: String?
+    @Environment(\.hintSink) private var sink
+    @State private var inside = false
+
+    func body(content: Content) -> some View {
+        if let text, let sink {
+            content
+                .onHover { now in
+                    inside = now
+                    if now { sink.wrappedValue = text } else if sink.wrappedValue == text { sink.wrappedValue = "" }
+                }
+                .onChange(of: text) { old, new in
+                    if inside { sink.wrappedValue = new } else if sink.wrappedValue == old { sink.wrappedValue = "" }
+                }
+                .onDisappear { if sink.wrappedValue == text { sink.wrappedValue = "" } }
+        } else if let text {
+            content.help(text)
+        } else {
+            content
+        }
+    }
+}
+
+extension View {
+    func tip(_ text: String?) -> some View { modifier(Tip(text: text)) }
+}
+
+// ── Loading ─────────────────────────────────────────────────────────────────
+
+/// A grey bar standing where a value has not arrived yet. It pulses unless the
+/// Mac asks for reduced motion.
+struct SkeletonBar: View {
+    var width: CGFloat
+    var height: CGFloat = sc(9)
+    @State private var dim = false
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
+    var body: some View {
+        RoundedRectangle(cornerRadius: 4)
+            .fill(Color.primary.opacity(0.12))
+            .frame(width: width, height: height)
+            .opacity(dim ? 0.45 : 1)
+            .onAppear {
+                guard !reduceMotion else { return }
+                withAnimation(.easeInOut(duration: 0.8).repeatForever(autoreverses: true)) { dim = true }
+            }
+            .accessibilityHidden(true)
+    }
+}
+
+/// A small spinner. Drawn by the system, so it keeps still when motion is reduced.
+struct Spinner: View {
+    var body: some View {
+        ProgressView().controlSize(.small).scaleEffect(0.6).frame(width: si(10), height: si(10))
+    }
+}
+
+/// "2 min 30 s", "70 s": a time limit as a person would say it.
+func boundText(_ seconds: TimeInterval) -> String {
+    let s = Int(seconds)
+    if s < 120 { return "\(s) s" }
+    return s % 60 == 0 ? "\(s / 60) min" : "\(s / 60) min \(s % 60) s"
+}
+
+/// Under a wait of ten seconds nothing is said. Past it, the line says how long
+/// it has been and when the app gives up, so a long wait is not a silent one.
+struct WorkNote: View {
+    let verb: String
+    let since: Date
+    let limit: TimeInterval
+
+    var body: some View {
+        TimelineView(.periodic(from: since, by: 1)) { ctx in
+            let s = Int(ctx.date.timeIntervalSince(since))
+            if s >= 10 {
+                Text("Still \(verb.prefix(1).lowercased() + verb.dropFirst()), \(s) s so far. It gives up after \(boundText(limit)).")
+                    .font(PT.caption).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+            }
+        }
     }
 }
 

@@ -15,6 +15,10 @@ import IOKit.pwr_mgt
 final class DiskWatcher {
     var onAppear: (VolumeFacts, _ atLaunch: Bool) -> Void = { _, _ in }
     var onDisappear: (String) -> Void = { _ in }
+    /// A plugged-in volume has been announced and is settling. `onAppear` follows.
+    var onSeen: (VolumeFacts) -> Void = { _ in }
+    /// The announced volume was gone, or no longer NTFS, once it settled. Nothing else follows.
+    var onSeenGone: (String) -> Void = { _ in }
 
     private let session: DASession
     private var startedAt = Date()
@@ -53,10 +57,12 @@ final class DiskWatcher {
         // loose connector can drop and return. Acting on the first report would
         // act on a half-arrived drive, so wait and read the facts again.
         pending[f.diskID]?.cancel()
+        if !atLaunch { onSeen(f) }
         let work = DispatchWorkItem { [weak self] in
             guard let self else { return }
             self.pending[f.diskID] = nil
-            guard let fresh = self.facts(for: f.diskID) else { return }
+            // Gone, or no longer NTFS, by the time it settled.
+            guard let fresh = self.facts(for: f.diskID) else { self.onSeenGone(f.diskID); return }
             self.onAppear(fresh, atLaunch)
         }
         pending[f.diskID] = work

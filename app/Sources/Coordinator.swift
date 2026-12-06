@@ -21,6 +21,11 @@ struct Drive: Identifiable, Equatable {
     var sessionSince: String?
     /// When the action in progress started, if one is.
     var busySince: Date?
+    /// What the action in progress is called while it runs ("Mounting"), and when the app stops waiting for it.
+    var workVerb: String?
+    var workLimit: TimeInterval?
+    /// Waiting for an earlier drive to finish, in "Eject all".
+    var queued = false
     /// The last thing that went wrong for this drive, in plain words.
     var failure: String?
     var freeBytes: Int64?
@@ -47,6 +52,11 @@ struct Drive: Identifiable, Equatable {
         }
     }
     var isBusy: Bool { busySince != nil }
+
+    mutating func startWork(_ verb: String, limit: TimeInterval) {
+        busySince = Date(); workVerb = verb; workLimit = limit; queued = false
+    }
+    mutating func endWork() { busySince = nil; workVerb = nil; workLimit = nil }
 }
 
 @MainActor
@@ -61,6 +71,18 @@ final class Coordinator: ObservableObject {
     @Published private(set) var knownDrives: [(serial: String, label: String, rule: Rule)] = []
     @Published private(set) var selfTestRunning = false
     @Published private(set) var selfTestFailure: String?
+    @Published private(set) var selfTestSince: Date?
+    /// False until the helper has answered once (or failed to), so the first
+    /// moments show "Checking" and not a setup that is only unknown.
+    @Published private(set) var setupChecked = false
+    /// The helper did not answer in time. What was known before is kept.
+    @Published private(set) var helperLate = false
+    /// A drive macOS has announced that is still settling, by disk identifier and name.
+    @Published private(set) var arriving: [String: String] = [:]
+    /// A look at the drives is taking longer than half a second, or the Mac has just woken.
+    @Published private(set) var checking = false
+    @Published private(set) var settling = false
+    @Published private(set) var checkedAt: Date?
 
     let store: Store
     let mounter: Mounter
@@ -74,6 +96,12 @@ final class Coordinator: ObservableObject {
     /// The whole budget for unmounting before sleep. macOS sleeps about 30 s
     /// after announcing it whatever an app does, so this stays well inside.
     nonisolated static let sleepBudget: TimeInterval = 20
+    /// How long quitting waits for open files to close before it gives up on a drive.
+    nonisolated static let exitWait = 12
+    nonisolated static let selfTestLimit: TimeInterval = 240
+    nonisolated static let mountLimit: TimeInterval = 150
+    nonisolated static let ejectLimit: TimeInterval = 60
+    nonisolated static let checkLimit: TimeInterval = 300
 
     init(store: Store, mounter: Mounter, ops: DiskOps) {
         self.store = store
@@ -85,6 +113,11 @@ final class Coordinator: ObservableObject {
         publishKnown()
     }
 
+    /// Announced drives that are not in the list yet, in a steady order.
+    var arrivingNames: [(id: String, name: String)] {
+        arriving.filter { drive($0.key) == nil }.map { (id: $0.key, name: $0.value) }.sorted { $0.id < $1.id }
+    }
+
     var overall: Engine.Overall {
         Engine.overall(phases: drives.map(\.phase), paused: paused, setupBlocked: !setup.ready)
     }
@@ -93,6 +126,10 @@ final class Coordinator: ObservableObject {
 
     func refreshSetup() async {
         let r = await mounter.call(["version"], timeout: 20)
+        setupChecked = true
+        // No answer is not "not installed". Keep what was known and say so.
+        if r.code == HelperCode.timedOut { helperLate = true; return }
+        helperLate = false
         setupDetail = r
         setup = SetupState(helperInstalled: r.ok,
                            versionMatches: r.version == Engine.helperVersion,
@@ -104,9 +141,11 @@ final class Coordinator: ObservableObject {
     func runSelfTest() async {
         guard !selfTestRunning else { return }
         selfTestRunning = true
+        selfTestSince = Date()
         selfTestFailure = nil
-        let r = await mounter.call(["prove"], timeout: 240)
+        let r = await mounter.call(["prove"], timeout: Self.selfTestLimit)
         selfTestRunning = false
+        selfTestSince = nil
         if r.ok {
             log(.good, "This Mac", "The driver passed its self-test.")
         } else {
@@ -127,10 +166,20 @@ final class Coordinator: ObservableObject {
 
     // ── A drive appears ─────────────────────────────────────────────────────
 
+    /// macOS has announced a drive that will be looked at once it settles. Until
+    /// then the panel has a row for it, so it does not say "no drive" meanwhile.
+    func diskSeenGone(_ id: String) { arriving[id] = nil }
+
+    func diskSeen(_ f: VolumeFacts) {
+        guard !f.isInternal, !(f.isDiskImage && !store.state.allowImages), drive(f.diskID) == nil else { return }
+        arriving[f.diskID] = f.displayName
+    }
+
     /// Handle a volume that was plugged in, was found at launch, or needs
     /// looking at again. `facts` is whatever the system reported; the serial
     /// and anything about drivers and sessions is filled in here.
     func diskAppeared(_ reported: VolumeFacts, trigger: Trigger) async {
+        defer { arriving[reported.diskID] = nil }
         var facts = reported
         if facts.isInternal { return }
         let allowImages = store.state.allowImages
@@ -208,7 +257,7 @@ final class Coordinator: ObservableObject {
     private func performMount(_ id: String, acceptRisk: Bool) async {
         guard var d = drive(id), let serial = d.facts.serial, begin(id) else { return }
         d.phase = .mounting
-        d.busySince = Date()
+        d.startWork("Mounting", limit: Self.mountLimit)
         d.failure = nil
         d.checkResult = nil
         put(d)
@@ -216,11 +265,11 @@ final class Coordinator: ObservableObject {
         var args = ["mount", id, serial, "rw"]
         if d.facts.isDiskImage { args.append("--allow-image") }
         if acceptRisk { args.append("--accept-risk") }
-        let r = await mounter.call(args, timeout: 150)
+        let r = await mounter.call(args, timeout: Self.mountLimit)
         end(id)
 
         guard var after = drive(id) else { return }   // unplugged meanwhile
-        after.busySince = nil
+        after.endWork()
         if r.code == HelperCode.goneOrChanged {
             remove(id)
             log(.caution, d.facts.displayName, "Unplugged before it could be mounted.")
@@ -269,12 +318,12 @@ final class Coordinator: ObservableObject {
         }
         guard var now = drive(id), begin(id) else { return }
         now.phase = .unmounting
-        now.busySince = Date()
+        now.startWork("Ejecting", limit: Self.ejectLimit)
         put(now)
         let r = await ops.eject(wholeDisk: d.facts.wholeDisk)
         end(id)
         guard var after = drive(id) else { return }
-        after.busySince = nil
+        after.endWork()
         if r.ok {
             after.phase = .safeToUnplug
             after.failure = nil
@@ -290,7 +339,13 @@ final class Coordinator: ObservableObject {
     }
 
     func ejectAll() async {
-        for d in drives where !d.isBusy && d.phase != .safeToUnplug { await eject(d.id) }
+        // Drives go one after another. Those waiting their turn say so.
+        let ids = drives.filter { !$0.isBusy && $0.phase != .safeToUnplug }.map(\.id)
+        for id in ids { mark(id) { $0.queued = true } }
+        for id in ids {
+            mark(id) { $0.queued = false }
+            await eject(id)
+        }
     }
 
     /// Mount the macOS read-only view of a drive that has nothing mounted.
@@ -315,7 +370,7 @@ final class Coordinator: ObservableObject {
         guard var d = drive(id), isDriverMounted(d), let serial = d.facts.serial, begin(id) else { return false }
         let before = d.phase
         d.phase = .unmounting
-        d.busySince = Date()
+        d.startWork("Unmounting", limit: TimeInterval(wait + 40))
         d.failure = nil
         put(d)
 
@@ -324,7 +379,7 @@ final class Coordinator: ObservableObject {
         let r = await mounter.call(args, timeout: TimeInterval(wait + 40))
         end(id)
         guard var after = drive(id) else { return true }
-        after.busySince = nil
+        after.endWork()
 
         switch r.code {
         case HelperCode.ok:
@@ -379,6 +434,7 @@ final class Coordinator: ObservableObject {
     // ── A drive disappears ──────────────────────────────────────────────────
 
     func diskDisappeared(_ id: String) async {
+        arriving[id] = nil
         guard let d = drive(id) else { return }
         let pulled = Engine.vanishingIsAPull(d.phase)
         remove(id)
@@ -424,7 +480,12 @@ final class Coordinator: ObservableObject {
         sync()
     }
 
+    /// The Mac has woken but drives need a moment to come back. Until
+    /// `didWake` has looked, what is shown is the state from before sleep.
+    func wakeBegan() { settling = true }
+
     func didWake() async {
+        defer { settling = false }
         await refreshSetup()
         for d in drives {
             if let s = d.facts.serial, store.state.resumeOnWake.contains(s) {
@@ -437,7 +498,7 @@ final class Coordinator: ObservableObject {
     }
 
     /// Before shutdown, restart, logout or quitting: unmount what can be.
-    func unmountAllForExit(wait: Int = 12) async {
+    func unmountAllForExit(wait: Int = Coordinator.exitWait) async {
         sync()
         let targets = drives.filter { isDriverMounted($0) && !$0.isBusy }
         await withTaskGroup(of: Void.self) { group in
@@ -456,6 +517,12 @@ final class Coordinator: ObservableObject {
 
     /// Look again at what is really mounted. Runs every 15 s and after wake.
     func tick() async {
+        // A look that lasts under half a second says nothing.
+        let slow = Task { @MainActor in
+            try? await Task.sleep(nanoseconds: 500_000_000)
+            if !Task.isCancelled { checking = true }
+        }
+        defer { slow.cancel(); checking = false; checkedAt = Date() }
         tickCount += 1
         if writableCount > 0, tickCount % 2 == 0 { sync() }
         for d in drives where !d.isBusy {
@@ -463,7 +530,7 @@ final class Coordinator: ObservableObject {
             switch d.phase {
             case .writable(let mp), .driverReadOnly(let mp, _):
                 let mounted = LocalProbe.mode(at: mp) != nil
-                let driver = LocalProbe.driverRunning(node: node)
+                let driver = await LocalProbe.driverIsRunning(node: node)
                 if mounted && driver {
                     await refreshFree(d.id)
                 } else if !mounted && !driver {
@@ -475,13 +542,13 @@ final class Coordinator: ObservableObject {
                 }
             case .unmounting:
                 // Waiting on a driver that was slow to exit.
-                if !LocalProbe.driverRunning(node: node) {
+                if await !LocalProbe.driverIsRunning(node: node) {
                     mark(d.id) { $0.phase = .readOnly(.heldByOwner); $0.failure = nil }
                     log(.good, d.facts.displayName, "Finished unmounting.")
                 }
             case .readOnly:
                 // Mounted from a terminal since the last look.
-                if LocalProbe.driverRunning(node: node) { await diskAppeared(d.facts, trigger: .appStart) }
+                if await LocalProbe.driverIsRunning(node: node) { await diskAppeared(d.facts, trigger: .appStart) }
             case .mounting, .safeToUnplug:
                 break
             }
@@ -570,8 +637,8 @@ final class Coordinator: ObservableObject {
 
     func quickCheck(_ id: String) async {
         guard let d = drive(id), let serial = d.facts.serial, begin(id) else { return }
-        mark(id) { $0.busySince = Date(); $0.checkResult = nil }
-        let r = await mounter.call(["check", id, serial], timeout: 300)
+        mark(id) { $0.startWork("Checking the drive", limit: Self.checkLimit); $0.checkResult = nil }
+        let r = await mounter.call(["check", id, serial], timeout: Self.checkLimit)
         end(id)
         var lines: [String] = []
         switch r.code {
@@ -585,7 +652,7 @@ final class Coordinator: ObservableObject {
         default:
             lines.append(r.code == HelperCode.notInstalled ? Blocker.setupMissing.sentence : "The drive could not be checked. \(r.message)")
         }
-        mark(id) { $0.busySince = nil; $0.checkResult = lines }
+        mark(id) { $0.endWork(); $0.checkResult = lines }
         log(r.ok && r.dirty != true ? .info : .caution, d.facts.displayName, "Quick check: \(lines.dropLast().joined(separator: " "))")
     }
 
@@ -596,7 +663,15 @@ final class Coordinator: ObservableObject {
     /// Fill the model with made-up state, for drawing a picture of it.
     func applyFixture(drives: [Drive], setup: SetupState, detail: HelperReply, paused: Bool,
                       activity: [Activity], known: [(serial: String, label: String, rule: Rule)],
-                      selfTestFailure: String? = nil) {
+                      selfTestFailure: String? = nil, checked: Bool = true, late: Bool = false,
+                      arriving: [String: String] = [:], selfTestSince: Date? = nil, checking: Bool = false) {
+        self.setupChecked = checked
+        self.helperLate = late
+        self.arriving = arriving
+        self.selfTestRunning = selfTestSince != nil
+        self.selfTestSince = selfTestSince
+        self.checking = checking
+        self.checkedAt = checked ? Date() : nil
         self.drives = drives
         self.setup = setup
         self.setupDetail = detail

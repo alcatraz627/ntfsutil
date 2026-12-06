@@ -57,7 +57,7 @@ extension Mounter {
 /// Reads the helper's one line of JSON, or explains why there was none.
 func decodeReply(status: Int32?, out: String, helperExists: Bool) -> HelperReply {
     guard let status else {
-        return HelperReply(code: HelperCode.timedOut, message: "The helper did not answer in time.")
+        return HelperReply(code: HelperCode.timedOut, message: "The helper did not answer in time. Wait a moment and try again.")
     }
     if let line = out.split(separator: "\n").last(where: { $0.hasPrefix("{") }),
        let reply = try? JSONDecoder().decode(HelperReply.self, from: Data(line.utf8)) {
@@ -174,7 +174,18 @@ enum LocalProbe {
         guard (try? p.run()) != nil else { return false }
         let out = String(data: pipe.fileHandleForReading.readDataToEndOfFile(), encoding: .utf8) ?? ""
         p.waitUntilExit()
-        for line in out.split(separator: "\n") {
+        return serves(node, in: out)
+    }
+
+    /// The same look, off the main thread. The watchdog asks this once per drive
+    /// every 15 s, and the sync form would hold the menu still while `ps` runs.
+    static func driverIsRunning(node: String) async -> Bool {
+        let r = await runProcess("/bin/ps", ["-axo", "args="], timeout: 10)
+        return r.status == 0 && serves(node, in: r.out)
+    }
+
+    private static func serves(_ node: String, in psOutput: String) -> Bool {
+        for line in psOutput.split(separator: "\n") {
             let a = line.split(separator: " ", omittingEmptySubsequences: true)
             if a.count >= 2, a[0].hasSuffix("ntfs-3g"), a[1] == node { return true }
         }
