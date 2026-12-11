@@ -89,10 +89,10 @@ enum DockPresence {
 
     /// The owner's choice, from the app's settings: join the Dock and the app
     /// switchers while a window is open. macOS ties the two together, so there
-    /// is no switcher-only mode. On unless switched off.
+    /// is no switcher-only mode. Off unless the owner switches it on.
     static let switcherKey = "appSwitcher"
     static var showsInSwitcher: Bool {
-        get { UserDefaults.standard.object(forKey: switcherKey) as? Bool ?? true }
+        get { UserDefaults.standard.object(forKey: switcherKey) as? Bool ?? false }
         set { UserDefaults.standard.set(newValue, forKey: switcherKey); MainActor.assumeIsolated { apply() } }
     }
 

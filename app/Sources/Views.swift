@@ -776,7 +776,7 @@ struct SetupTab: View {
     let loginItemInstalled: Bool
     @ObservedObject private var scale = UIScale.shared
     @State private var copied = false
-    @AppStorage(DockPresence.switcherKey) private var showsInSwitcher = true
+    @AppStorage(DockPresence.switcherKey) private var showsInSwitcher = false
 
     var body: some View {
         Card(title: "This Mac", symbol: "desktopcomputer") {
