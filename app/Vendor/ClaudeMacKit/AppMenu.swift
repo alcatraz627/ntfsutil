@@ -13,8 +13,11 @@ import AppKit
 public enum AppMenu {
     /// Install the menu bar. Call once at launch. `settings` adds
     /// "Settings…" (Cmd-,) to the app menu when the app has a settings view.
+    /// `menus` are the app's own menus (a File menu with Refresh, say), placed
+    /// between the app menu and Edit.
     @MainActor
-    public static func install(appName: String, settings: (target: AnyObject, action: Selector)? = nil) {
+    public static func install(appName: String, settings: (target: AnyObject, action: Selector)? = nil,
+                               menus: [(title: String, items: [NSMenuItem])] = []) {
         let bar = NSMenu()
 
         var appItems: [NSMenuItem] = [
@@ -35,6 +38,7 @@ public enum AppMenu {
             item("Quit \(appName)", #selector(NSApplication.terminate(_:)), "q"),
         ]
         add(appName, appItems, to: bar)
+        for menu in menus { add(menu.title, menu.items, to: bar) }
 
         let redo = item("Redo", Selector(("redo:")), "z")
         redo.keyEquivalentModifierMask = [.command, .shift]
