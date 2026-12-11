@@ -59,3 +59,6 @@ download: the driver is GPLv2 and built on each machine.
   the mount table lists `/private/...`.
 - The app follows the shared Mac app standard:
   `~/.claude/features/macos-menubar-widget.md` §15.
+- The app menu, Dock presence and translucent backdrop come from ClaudeMacKit,
+  a copy in `app/Vendor/ClaudeMacKit/` that `build.sh` compiles. Never edit it:
+  change the kit (`~/Code/Claude/claude-mac-kit`) and run its `scripts/kit-sync.sh`.

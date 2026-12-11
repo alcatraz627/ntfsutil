@@ -1,4 +1,3 @@
-// AppMenu.swift
 // The standard macOS menu bar for a menu bar app, and its place in the Dock.
 //
 // A menu bar app has no menu bar of its own, but macOS still routes Cmd-Q,
@@ -7,16 +6,15 @@
 // text fields. While a window is open the app also shows this menu at the top
 // of the screen, the way every Mac app does.
 //
-// The same file is copied into each Claude-made Mac app; see
-// ~/.claude/features/macos-menubar-widget.md section 15.
+// Guide: ~/.claude/features/mac-apps/windows.md
 
 import AppKit
 
-enum AppMenu {
+public enum AppMenu {
     /// Install the menu bar. Call once at launch. `settings` adds
     /// "Settings…" (Cmd-,) to the app menu when the app has a settings view.
     @MainActor
-    static func install(appName: String, settings: (target: AnyObject, action: Selector)? = nil) {
+    public static func install(appName: String, settings: (target: AnyObject, action: Selector)? = nil) {
         let bar = NSMenu()
 
         var appItems: [NSMenuItem] = [
@@ -78,35 +76,48 @@ enum AppMenu {
 ///
 /// A menu bar app stays out of them until it opens a window, then joins them
 /// so the window can be switched to, and leaves again once no window is open.
-enum DockPresence {
+public enum DockPresence {
     /// Show the app's icon beside the window title, the way document windows
     /// show theirs. Call once when the window is made.
     @MainActor
-    static func decorate(_ window: NSWindow) {
+    public static func decorate(_ window: NSWindow) {
         window.representedURL = Bundle.main.bundleURL
         window.standardWindowButton(.documentIconButton)?.image = NSApp.applicationIconImage
     }
 
     /// The owner's choice, from the app's settings: join the Dock and the app
     /// switchers while a window is open. macOS ties the two together, so there
-    /// is no switcher-only mode. Off unless the owner switches it on.
-    static let switcherKey = "appSwitcher"
-    static var showsInSwitcher: Bool {
-        get { UserDefaults.standard.object(forKey: switcherKey) as? Bool ?? false }
+    /// is no switcher-only mode.
+    ///
+    /// A Settings switch reads both constants, never its own literal:
+    /// `@AppStorage(DockPresence.switcherKey) var on = DockPresence.switcherDefault`
+    public static let switcherKey = "appSwitcher"
+
+    /// Off unless the owner switches it on (owner ruling, 2026-12-11).
+    public static let switcherDefault = false
+
+    public static var showsInSwitcher: Bool {
+        get { showsInSwitcher(in: .standard) }
         set { UserDefaults.standard.set(newValue, forKey: switcherKey); MainActor.assumeIsolated { apply() } }
+    }
+
+    /// The setting as stored in `defaults`; a stored value always wins over
+    /// the default, and the default is never written.
+    static func showsInSwitcher(in defaults: UserDefaults) -> Bool {
+        defaults.object(forKey: switcherKey) as? Bool ?? switcherDefault
     }
 
     /// Bring the Dock and switcher entry in line with the setting now, so the
     /// toggle takes effect while the window that holds it is still open.
     @MainActor
-    static func apply() {
+    public static func apply() {
         let open = NSApp.windows.contains { $0.isVisible && $0.styleMask.contains(.titled) && !($0 is NSPanel) }
         NSApp.setActivationPolicy(open && showsInSwitcher ? .regular : .accessory)
         if open { NSApp.activate(ignoringOtherApps: true) }
     }
 
     @MainActor
-    static func windowOpened() {
+    public static func windowOpened() {
         if showsInSwitcher { NSApp.setActivationPolicy(.regular) }
         NSApp.activate(ignoringOtherApps: true)
     }
@@ -114,7 +125,7 @@ enum DockPresence {
     /// Call from `windowWillClose`. The window is still visible at that point,
     /// so the check runs on the next turn of the run loop.
     @MainActor
-    static func windowClosed() {
+    public static func windowClosed() {
         DispatchQueue.main.async {
             let open = NSApp.windows.contains { $0.isVisible && $0.styleMask.contains(.titled) && !($0 is NSPanel) }
             if !open { NSApp.setActivationPolicy(.accessory) }

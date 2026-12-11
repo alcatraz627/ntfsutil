@@ -45,8 +45,17 @@ case "$MODE" in
     exit 0 ;;
 esac
 
+# Vendor/ClaudeMacKit is a copy of the shared kit, compiled with the app's own
+# sources. When the kit sits beside the repo, say so if the copy has drifted.
+# A warning only: a fresh clone has no kit.
+KIT_SYNC="$HOME/Code/Claude/claude-mac-kit/scripts/kit-sync.sh"
+if [ -x "$KIT_SYNC" ]; then
+  "$KIT_SYNC" --check "$ROOT" >/dev/null ||
+    echo "[build] WARN: Vendor/ClaudeMacKit differs from the kit; run $KIT_SYNC"
+fi
+
 SOURCES=()
-while IFS= read -r f; do SOURCES+=("$f"); done < <(find "$ROOT/Sources" -name '*.swift' | sort)
+while IFS= read -r f; do SOURCES+=("$f"); done < <(find "$ROOT/Sources" "$ROOT/Vendor/ClaudeMacKit" -name '*.swift' | sort)
 
 echo "Building $APP_NAME $VERSION"
 STAGE="$ROOT/build/.stage"

@@ -3,7 +3,7 @@
 # machine-specific (install_name_tool paths, ad-hoc code signatures), and they
 # are megabytes of binary in a repo of shell. docs/building-ntfs-3g.md is how
 # you get them.
-vendor/
+/vendor/
 
 # Local runtime state: which mounts this machine made, and the receipt saying
 # this machine's driver passed its selftest. Both are per-machine facts and

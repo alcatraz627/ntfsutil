@@ -56,31 +56,6 @@ final class AnchoredPanel: NSPanel {
     }
 }
 
-/// The system's translucent backdrop: whatever is behind the window shows
-/// through, blurred, the way macOS menus, popovers and sidebars do.
-struct VisualEffect: NSViewRepresentable {
-    var material: NSVisualEffectView.Material
-    var cornerRadius: CGFloat = 0
-
-    func makeNSView(context: Context) -> NSVisualEffectView {
-        let v = NSVisualEffectView()
-        v.material = material
-        v.blendingMode = .behindWindow
-        // Active even though the app never becomes frontmost; inactive turns it flat grey.
-        v.state = .active
-        v.wantsLayer = true
-        v.layer?.cornerRadius = cornerRadius
-        v.layer?.cornerCurve = .continuous
-        v.layer?.masksToBounds = cornerRadius > 0
-        return v
-    }
-
-    func updateNSView(_ v: NSVisualEffectView, context: Context) {
-        v.material = material
-        v.layer?.cornerRadius = cornerRadius
-    }
-}
-
 /// The rounded, translucent backdrop every hanging surface sits on, with the
 /// hairline edge that keeps it apart from a similar-coloured desktop.
 struct PanelSurface: ViewModifier {
