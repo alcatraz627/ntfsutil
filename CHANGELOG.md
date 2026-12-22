@@ -11,6 +11,8 @@ Newest first. Versions match `VERSION` and the GitHub release tags.
   pages for mounting, known drives, general, look and about. The Mounting page
   shows what a new drive will do with the settings as they are.
 - Theme (System, Light, Dark), beside the text size at the foot of the sidebar.
+- The header in Settings is a live block map: as many blocks are lit as the fullest
+  drive is full, a read head passes over them, and the pointer lights those it crosses.
 - An About page: what the app costs, what changed in each version, links, where
   its files are, and a check for updates that runs only when pressed.
 
@@ -18,6 +20,10 @@ Newest first. Versions match `VERSION` and the GitHub release tags.
 - The mounting switches, the rules for known drives, the text size and the Dock
   switch moved from the manager's Setup tab to Settings. Setup keeps whether this
   Mac is ready to write.
+
+### Fixed
+- The hover card on the menu bar icon opens. It never had, in any version.
+- Clicking the icon while the panel is open closes it, and no longer opens it again at once.
 
 ## 1.3.0 (2026-12-03)
 

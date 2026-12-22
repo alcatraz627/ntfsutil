@@ -81,7 +81,9 @@ final class StatusController: NSObject {
     private let statusItem = NSStatusBar.system.statusItem(withLength: NSStatusItem.variableLength)
     private let menuPanel = AnchoredPanel(interactive: true)
     private let hoverPanel = AnchoredPanel(interactive: false)
-    private var clickMonitor: Any?
+    private lazy var outside = OutsideClick(icon: statusItem) { [weak self] in
+        MainActor.assumeIsolated { self?.closeMenu() }
+    }
     private var hoverWork: DispatchWorkItem?
     private var watching: Set<AnyCancellable> = []
 
@@ -133,7 +135,8 @@ final class StatusController: NSObject {
 
     // ── The hover card ──────────────────────────────────────────────────────
 
-    @objc func mouseEntered(with event: NSEvent) {
+    // The names are spelled out because macOS calls these two and Swift would export others.
+    @objc(mouseEntered:) func mouseEntered(with event: NSEvent) {
         guard !menuPanel.isVisible else { return }
         hoverWork?.cancel()
         let work = DispatchWorkItem { [weak self] in MainActor.assumeIsolated { self?.showHover() } }
@@ -141,7 +144,7 @@ final class StatusController: NSObject {
         DispatchQueue.main.asyncAfter(deadline: .now() + 0.35, execute: work)
     }
 
-    @objc func mouseExited(with event: NSEvent) {
+    @objc(mouseExited:) func mouseExited(with event: NSEvent) {
         hoverWork?.cancel()
         hideHover()
     }
@@ -166,7 +169,7 @@ final class StatusController: NSObject {
     @objc private func clicked() {
         hoverWork?.cancel()
         hideHover()
-        menuPanel.isVisible ? closeMenu() : openMenu()
+        if menuPanel.isVisible { closeMenu() } else if !outside.justClosed { openMenu() }
     }
 
     /// Open the panel; used by a second launch asking the running copy to show itself.
@@ -188,14 +191,11 @@ final class StatusController: NSObject {
         menuPanel.anchor(below: button)
         menuPanel.makeKeyAndOrderFront(nil)
         button.highlight(true)
-        clickMonitor = NSEvent.addGlobalMonitorForEvents(matching: [.leftMouseDown, .rightMouseDown]) { [weak self] _ in
-            MainActor.assumeIsolated { self?.closeMenu() }
-        }
+        outside.start()
     }
 
     func closeMenu() {
-        if let m = clickMonitor { NSEvent.removeMonitor(m) }
-        clickMonitor = nil
+        outside.stop()
         guard menuPanel.isVisible else { return }
         menuPanel.orderOut(nil)
         menuPanel.contentViewController = nil

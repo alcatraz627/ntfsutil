@@ -156,116 +156,6 @@ public enum SettingsKit {
     static let fast = Animation.easeOut(duration: 0.12), slow = Animation.easeInOut(duration: 0.26)
     static var still: Bool { NSWorkspace.shared.accessibilityDisplayShouldReduceMotion }
 
-    // MARK: The live backdrop
-
-    /// Slow waves, each as high as a reading the app gives it. The window server
-    /// moves them, so they cost the app nothing between readings. They hold
-    /// still with Reduce Motion on and behind another window.
-    public struct Backdrop: NSViewRepresentable {
-        var levels: [Double], tints: [NSColor]
-        public init(levels: [Double], tints: [NSColor]) { (self.levels, self.tints) = (levels, tints) }
-        public func makeNSView(context: Context) -> BackdropView { BackdropView(tints: tints) }
-        public func updateNSView(_ v: BackdropView, context: Context) { v.show(levels, tints) }
-    }
-
-    public final class BackdropView: NSView {
-        private var tints: [NSColor], levels: [Double]
-        private let waves: [CAShapeLayer]
-        private var watch: NSObjectProtocol?
-
-        init(tints: [NSColor]) {
-            self.tints = tints
-            levels = tints.map { _ in 0.4 }
-            waves = tints.map { _ in CAShapeLayer() }
-            super.init(frame: .zero)
-            wantsLayer = true
-            layer?.masksToBounds = true
-            waves.forEach { layer?.addSublayer($0) }
-        }
-        required init?(coder: NSCoder) { fatalError("not used") }
-        deinit { if let watch { NotificationCenter.default.removeObserver(watch) } }
-        public override func hitTest(_ point: NSPoint) -> NSView? { nil }
-
-        func show(_ next: [Double], _ colours: [NSColor]) {
-            guard next.count == waves.count, colours.count == waves.count else { return }
-            (levels, tints) = (next, colours)
-            rise(animated: true)
-        }
-
-        private func wide(_ i: Int) -> CGFloat { max(bounds.width, 1) * (1 + CGFloat(i) * 0.35) }
-        private func fill(_ i: Int) -> CGColor { tints[i].withAlphaComponent(i == 0 ? 0.26 : 0.18).cgColor }
-
-        /// Two wavelengths wide, so sliding by one ends where it began.
-        private func shape(_ i: Int) -> CGPath {
-            let h = bounds.height * (0.18 + 0.62 * min(max(levels[i], 0), 1)), w = wide(i), path = CGMutablePath()
-            path.move(to: .zero)
-            for x in stride(from: 0, through: w * 2, by: 3) {
-                let turn = x / w * 2 * .pi
-                path.addLine(to: CGPoint(x: x, y: h * (0.72 + 0.20 * sin(turn + CGFloat(i) * 2) + 0.08 * sin(turn * 3))))
-            }
-            path.addLine(to: CGPoint(x: w * 2, y: 0))
-            path.closeSubpath()
-            return path
-        }
-
-        public override func layout() { super.layout(); rise(animated: false); drift() }
-        public override func viewDidChangeEffectiveAppearance() { super.viewDidChangeEffectiveAppearance(); rise(animated: false) }
-
-        private func rise(animated: Bool) {
-            guard bounds.width > 0 else { return }
-            CATransaction.begin()
-            CATransaction.setDisableActions(true)
-            effectiveAppearance.performAsCurrentDrawingAppearance {
-                for (i, wave) in waves.enumerated() {
-                    let next = shape(i)
-                    if animated, !SettingsKit.still, let from = wave.presentation()?.path ?? wave.path {
-                        let a = CABasicAnimation(keyPath: "path")
-                        (a.fromValue, a.toValue, a.duration) = (from, next, 0.8)
-                        wave.add(a, forKey: "rise")
-                    }
-                    wave.path = next
-                    wave.fillColor = fill(i)
-                }
-            }
-            CATransaction.commit()
-        }
-
-        private func drift() {
-            for (i, wave) in waves.enumerated() {
-                wave.removeAnimation(forKey: "drift")
-                guard !SettingsKit.still else { continue }
-                let a = CABasicAnimation(keyPath: "transform.translation.x")
-                (a.fromValue, a.toValue, a.duration) = (0, -wide(i), 14 * (1 + Double(i) * 0.7))
-                a.repeatCount = .infinity
-                a.isRemovedOnCompletion = false
-                wave.add(a, forKey: "drift")
-            }
-        }
-
-        public override func viewDidMoveToWindow() {
-            super.viewDidMoveToWindow()
-            if let watch { NotificationCenter.default.removeObserver(watch) }
-            watch = nil
-            guard let window else { return }
-            watch = NotificationCenter.default.addObserver(forName: NSWindow.didChangeOcclusionStateNotification,
-                                                           object: window, queue: .main) { [weak self] _ in
-                guard let self else { return }
-                if self.window?.occlusionState.contains(.visible) == true { self.drift() }
-                else { self.waves.forEach { $0.removeAnimation(forKey: "drift") } }
-            }
-        }
-
-        /// Layers are missing from a picture made without a screen, so one draws them.
-        public override func draw(_ dirty: NSRect) {
-            guard let ctx = NSGraphicsContext.current, !ctx.isDrawingToScreen else { return }
-            for i in waves.indices {
-                ctx.cgContext.addPath(shape(i))
-                ctx.cgContext.setFillColor(fill(i))
-                ctx.cgContext.fillPath()
-            }
-        }
-    }
-
     // MARK: The sidebar
 
     /// The card at the top: the live icon, the name and the version.
@@ -337,6 +227,7 @@ public enum SettingsKit {
         @Binding var chosen: String
         @Binding var look: Look
         @Binding var size: Size
+        @FocusState private var focused: String?
         @Environment(\.settingsKitScale) private var k
 
         public init(_ facts: Facts, pages: [Page], chosen: Binding<String>, look: Binding<Look>, size: Binding<Size>,
@@ -350,8 +241,12 @@ public enum SettingsKit {
                 VStack(alignment: .leading, spacing: 2 * k) {
                     Header(facts, icon: { icon }, back: { back }).padding(.bottom, 8 * k)
                     ForEach(Array(pages.enumerated()), id: \.element.id) { i, p in
-                        PageRow(p.title, p.symbol, p.tint, on: p.id == chosen) { chosen = p.id }
+                        PageRow(p.title, p.symbol, p.tint, on: p.id == chosen) {
+                            chosen = p.id
+                            if focused != nil { focused = p.id }   // the keyboard ring goes with the page
+                        }
                             .keyboardShortcut(KeyEquivalent(Character("\(min(i + 1, 9))")), modifiers: .command)
+                            .focused($focused, equals: p.id)
                     }
                     Spacer(minLength: 8)
                     Foot(look: $look, size: $size)
@@ -645,7 +540,7 @@ public enum SettingsKit {
             Link(destination: url) {
                 VStack(spacing: 6 * k) {
                     Image(systemName: symbol).font(.system(size: 15 * k, weight: .medium)).foregroundStyle(Color.accentColor).frame(height: 20 * k)
-                    Text(title).font(.system(size: 11 * k, weight: .medium)).foregroundStyle(Color.primary).lineLimit(1).minimumScaleFactor(0.8)
+                    Text(title).font(.system(size: 11 * k, weight: .medium)).foregroundStyle(Color.primary).lineLimit(1).minimumScaleFactor(0.8).padding(.horizontal, 6 * k)
                 }
                 .frame(maxWidth: .infinity).frame(height: 58 * k)
                 .background(Color.accentColor.opacity(over ? 0.12 : 0)).modifier(Surface())

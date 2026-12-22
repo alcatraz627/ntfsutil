@@ -77,12 +77,12 @@ struct SettingsView: View {
 
     var body: some View {
         SettingsKit.Shell(Self.facts, pages: Self.pages, chosen: fixed.map(Binding.constant) ?? $saved,
-                          look: $looks.look, size: size, icon: { mark }, back: { waves }) { page in
+                          look: $looks.look, size: size, icon: { mark }, back: { map }) { page in
             switch page {
             case "drives": KnownDrivesPage(co: co)
             case "general": GeneralPage()
             case "look": LookPage(co: co, look: $looks.look, size: size)
-            case "about": SettingsKit.About(Self.facts, icon: { mark }, back: { waves }, checker: { SettingsKit.UpdateButton(Self.facts) })
+            case "about": SettingsKit.About(Self.facts, icon: { mark }, back: { map }, checker: { SettingsKit.UpdateButton(Self.facts) })
             default: MountingPage(co: co)
             }
         }
@@ -95,10 +95,9 @@ struct SettingsView: View {
     }
     private var mark: some View { LiveMark(co: co) }
 
-    /// One wave as high as the fullest writable drive, one that rises while a drive is being worked on.
-    private var waves: some View {
+    private var map: some View {
         let full = co.drives.compactMap { d in d.freeBytes.map { 1 - Double($0) / Double(max(d.facts.sizeBytes, 1)) } }.max()
-        return SettingsKit.Backdrop(levels: [full ?? 0.15, co.overall == .working ? 0.8 : 0.35], tints: [.systemBlue, .systemTeal])
+        return BlockMap(full: full, working: co.overall == .working)
     }
 }
 

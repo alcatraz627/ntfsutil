@@ -57,6 +57,8 @@ download: the driver is GPLv2 and built on each machine.
 - Read-only is the default. A refusal is the safe answer when unsure.
 - Match mount points by their resolved path. `/var` and `/tmp` are links, and
   the mount table lists `/private/...`.
+- The flair stays: the block map behind the app's name, filled to the fullest drive's use.
+  No other app uses it.
 - The app follows the shared Mac app standard:
   `~/.claude/features/mac-apps/`.
 - The app menu, Dock presence and translucent backdrop come from ClaudeMacKit,
