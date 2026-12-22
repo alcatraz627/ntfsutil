@@ -63,7 +63,7 @@ struct DrivesView: View {
                 else { rows(s.drives) }
                 if family != .systemSmall {
                     HStack(spacing: 6) {
-                        if s.paused { Label("Mounting paused", systemImage: "pause.circle").font(.system(size: 10, weight: .medium)).foregroundStyle(.secondary) }
+                        if s.paused, !s.drives.isEmpty { Label("Mounting paused", systemImage: "pause.circle").font(.system(size: 10, weight: .medium)).foregroundStyle(.secondary) }
                         WidgetFoot(cost: entry.cost)
                     }
                 }

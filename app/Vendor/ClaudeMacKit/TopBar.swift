@@ -52,13 +52,25 @@ extension SettingsKit {
             }
             .padding(.horizontal, 20 * k).padding(.top, 34).padding(.bottom, 8 * k)   // clears the window buttons
             .animation(SettingsKit.still ? nil : SettingsKit.slow, value: inSettings)
-            .onChange(of: place) { now in
-                if settings.contains(where: { $0.id == now }) { UserDefaults.standard.set(now, forKey: "settings.last") }
+            .task(id: place) {
+                if settings.contains(where: { $0.id == place }) { UserDefaults.standard.set(place, forKey: "settings.last") }
             }
             .background {
-                // The usual key for Settings, for when the menu bar is not this app's.
-                Button("") { pick("settings") }.keyboardShortcut(",", modifiers: .command).opacity(0).accessibilityHidden(true)
+                // The usual keys, for when the menu bar is not this app's.
+                Group {
+                    Button("") { pick("settings") }.keyboardShortcut(",", modifiers: .command)
+                    Button("") { step(1) }.keyboardShortcut(.tab, modifiers: .control)
+                    Button("") { step(-1) }.keyboardShortcut(.tab, modifiers: [.control, .shift])
+                }
+                .opacity(0).focusable(false).accessibilityHidden(true)
+                FirstFocus().frame(width: 0, height: 0).accessibilityHidden(true)
             }
+        }
+
+        /// The tab beside this one, round to the other end.
+        private func step(_ by: Int) {
+            let now = all.firstIndex { $0.id == (inSettings ? "settings" : place) } ?? 0
+            pick(all[(now + by + all.count) % all.count].id)
         }
 
         private func pick(_ id: String) {
@@ -87,6 +99,23 @@ extension SettingsKit {
                                                          .init(color: .black.opacity(0.22), location: 0.7)], startPoint: .leading, endPoint: .trailing)))
             .modifier(Surface())
         }
+    }
+
+    /// Takes the keyboard when the window opens, and shows nothing. Without it a
+    /// Mac set to move the keyboard between controls draws a thick ring round the
+    /// first one, which looks chosen. Tab goes on from here as usual.
+    struct FirstFocus: NSViewRepresentable {
+        final class Quiet: NSView {
+            override var acceptsFirstResponder: Bool { true }
+            override func viewDidMoveToWindow() {
+                super.viewDidMoveToWindow()
+                focusRingType = .none
+                window?.initialFirstResponder = self
+                DispatchQueue.main.async { [weak self] in if let self { self.window?.makeFirstResponder(self) } }
+            }
+        }
+        func makeNSView(context: Context) -> Quiet { Quiet() }
+        func updateNSView(_ view: Quiet, context: Context) {}
     }
 
     /// Tabs with an icon over each name, and one lit surface that slides to the
