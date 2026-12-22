@@ -4,6 +4,12 @@ Newest first. Versions match `VERSION` and the GitHub release tags.
 
 ## Unreleased
 
+## 1.5.1 (2026-12-23)
+
+### Fixed
+- A click in the app's own window closes the panel too. Before, only a click in another app did.
+- The panel opens with no ring round its first button.
+
 ## 1.5.0 (2026-12-23)
 
 ### Added

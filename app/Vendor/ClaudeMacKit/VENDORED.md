@@ -1,6 +1,6 @@
 # Vendored copy of ClaudeMacKit
 
-Kit commit: 0948329
+Kit commit: 9a9ff05
 Source: /Users/alcatraz627/Code/Claude/claude-mac-kit
 
 Do not edit here. Edit the kit and run `/Users/alcatraz627/Code/Claude/claude-mac-kit/scripts/kit-sync.sh`.

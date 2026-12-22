@@ -182,6 +182,7 @@ final class StatusController: NSObject {
                       openSettings: { [weak self] in self?.closeMenu(); self?.openSettings() },
                       quit: { NSApp.terminate(nil) })
                 .panelSurface()
+                .background(SettingsKit.FirstFocus().frame(width: 0, height: 0).accessibilityHidden(true))
         }
         // The window follows the content's preferred size, so the panel grows
         // and shrinks with it (downward, thanks to keepsTopEdge).

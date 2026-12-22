@@ -101,21 +101,22 @@ extension SettingsKit {
         }
     }
 
-    /// Takes the keyboard when the window opens, and shows nothing. Without it a
+    /// Takes the keyboard when a window or a panel opens, and shows nothing. Without it a
     /// Mac set to move the keyboard between controls draws a thick ring round the
     /// first one, which looks chosen. Tab goes on from here as usual.
-    struct FirstFocus: NSViewRepresentable {
-        final class Quiet: NSView {
-            override var acceptsFirstResponder: Bool { true }
-            override func viewDidMoveToWindow() {
+    public struct FirstFocus: NSViewRepresentable {
+        public init() {}
+        public final class Quiet: NSView {
+            public override var acceptsFirstResponder: Bool { true }
+            public override func viewDidMoveToWindow() {
                 super.viewDidMoveToWindow()
                 focusRingType = .none
                 window?.initialFirstResponder = self
                 DispatchQueue.main.async { [weak self] in if let self { self.window?.makeFirstResponder(self) } }
             }
         }
-        func makeNSView(context: Context) -> Quiet { Quiet() }
-        func updateNSView(_ view: Quiet, context: Context) {}
+        public func makeNSView(context: Context) -> Quiet { Quiet() }
+        public func updateNSView(_ view: Quiet, context: Context) {}
     }
 
     /// Tabs with an icon over each name, and one lit surface that slides to the
