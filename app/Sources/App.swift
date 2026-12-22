@@ -19,7 +19,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
     private var status: StatusController!
     private var window: NSWindow?
     private let managerState = ManagerState()
-    private lazy var settings = SettingsWindow(co: co)
+    private var widget: DesktopWidget?
     private var timer: Timer?
     private var watching: Set<AnyCancellable> = []
     private var lockFD: Int32 = -1
@@ -48,6 +48,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
             Task { @MainActor in self?.systemIsLeaving = true }
         }
         UNUserNotificationCenter.current().requestAuthorization(options: [.alert]) { _, _ in }
+
+        widget = DesktopWidget(co: co)
 
         Task {
             await co.refreshSetup()
@@ -91,19 +93,19 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
 
     // ── The manager window ──────────────────────────────────────────────────
 
-    private func showManager(_ tab: ManagerTab) {
+    private func showManager(_ tab: ManagerTab?) {
         status.closeMenu()
-        managerState.tab = tab
+        if let tab { managerState.tab = tab }
         if window == nil {
             let repo = (Bundle.main.url(forResource: "repo-path", withExtension: nil).flatMap { try? String(contentsOf: $0, encoding: .utf8) } ?? "")
                 .trimmingCharacters(in: .whitespacesAndNewlines)
             let command = repo.isEmpty ? "ntfsutil install-helper" : "bash \"\(repo)/ntfsutil.sh\" install-helper"
             let agent = FileManager.default.fileExists(atPath: NSHomeDirectory() + "/Library/LaunchAgents/io.github.alcatraz627.ntfsutil.plist")
             let root = ScaledRoot {
-                ManagerView(co: self.co, state: self.managerState, installCommand: command, loginItemInstalled: agent) { [weak self] in self?.openSettings() }
+                ManagerView(co: self.co, state: self.managerState, installCommand: command, loginItemInstalled: agent)
                     .background(VisualEffect(material: .underWindowBackground).ignoresSafeArea())
             }
-            let w = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 700, height: 600),
+            let w = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 720, height: 660),
                              styleMask: [.titled, .closable, .miniaturizable, .resizable, .fullSizeContentView], backing: .buffered, defer: false)
             w.title = "NTFSUtil"
             // The translucent backdrop runs up under a see-through title bar.
@@ -123,7 +125,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
         window?.makeKeyAndOrderFront(nil)
     }
 
-    @objc private func openSettings() { settings.show() }
+    /// Settings is a tab of the one window, on the page that was open last.
+    @objc private func openSettings() {
+        let page = SettingsKit.settingsPage(in: ManagerView.settings)
+        showManager(nil)
+        managerState.place = page
+    }
 
     func windowWillClose(_ notification: Notification) {
         // Back to a menu-bar-only app, with no Dock icon.

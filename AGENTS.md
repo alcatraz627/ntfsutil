@@ -11,7 +11,8 @@ primary backup drive is NTFS, so a mistake here can destroy irreplaceable data.
 | Part | Code | Job |
 |---|---|---|
 | CLI | `ntfsutil.sh`, `disklib.py`, `selftest.sh` | The commands people type: `rw`, `ro`, `off`, `selftest`, `scan` |
-| Menu bar app | `app/Sources/` | Watches disks, decides, and shows the icon, panel and manager window |
+| Menu bar app | `app/Sources/` | Watches disks, decides, and shows the icon, panel and the one window (Drives, Activity, Setup, Settings, About) |
+| Desktop widget | `app/Widget/`, `app/Vendor/ClaudeMacWidget` (the kit's half) | Reads the file `DesktopWidget.swift` writes. It has no buttons: a drive is unmounted where the app can say what is still open |
 | Decisions | `app/Sources/Engine.swift` | Pure functions: what to do with a drive in each situation |
 | Actions | `app/Sources/Coordinator.swift` | Runs the decisions through the helper and keeps state |
 | Root helper | `root/ntfsutil-root` | The only code that runs as root, with a fixed list of verbs |
@@ -57,7 +58,7 @@ download: the driver is GPLv2 and built on each machine.
 - Read-only is the default. A refusal is the safe answer when unsure.
 - Match mount points by their resolved path. `/var` and `/tmp` are links, and
   the mount table lists `/private/...`.
-- The flair stays: the block map behind the app's name, filled to the fullest drive's use.
+- The flair stays: the block map behind the app's name, and a drive's space as blocks, filled to the fullest drive's use.
   No other app uses it.
 - The app follows the shared Mac app standard:
   `~/.claude/features/mac-apps/`.

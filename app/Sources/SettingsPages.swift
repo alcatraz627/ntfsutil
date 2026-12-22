@@ -1,9 +1,9 @@
-// SettingsWindow.swift
-// The Settings window: how drives are mounted, the rule for each known drive,
-// the app's own switches, its look, and what it is.
+// SettingsPages.swift
+// The pages of the window's Settings tab: how drives are mounted, the rule for
+// each known drive, the app's own switches and its look.
 //
-// Whether this Mac is ready to write to drives is not a setting. That stays on
-// the manager window's Setup tab, where the notices about it lead.
+// Whether this Mac is ready to write to drives is not a setting. That is the
+// Setup tab, where the notices about it lead.
 
 import AppKit
 import SwiftUI
@@ -22,51 +22,8 @@ extension UISize {
     init(_ s: SettingsKit.Size) { self = s == .small ? .sm : s == .medium ? .md : .lg }
 }
 
-@MainActor
-final class SettingsWindow: NSObject, NSWindowDelegate {
-    private let co: Coordinator
-    private var window: NSWindow?
-    init(co: Coordinator) { self.co = co }
-
-    func show() {
-        if window == nil {
-            let w = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 740, height: 560),
-                             styleMask: [.titled, .closable, .miniaturizable, .resizable, .fullSizeContentView],
-                             backing: .buffered, defer: false)
-            w.title = "NTFSUtil Settings"
-            w.titlebarAppearsTransparent = true
-            w.isReleasedWhenClosed = false
-            w.delegate = self
-            w.contentViewController = NSHostingController(rootView: ScaledRoot { SettingsView(co: self.co) })
-            w.setContentSize(NSSize(width: 740, height: 560))
-            w.center()
-            w.setFrameAutosaveName("settings")
-            DockPresence.decorate(w)
-            window = w
-        }
-        DockPresence.windowOpened()
-        window?.makeKeyAndOrderFront(nil)
-    }
-
-    func windowWillClose(_ notification: Notification) { DockPresence.windowClosed() }
-}
-
-struct SettingsView: View {
-    @ObservedObject var co: Coordinator
-    @ObservedObject private var looks = LookStore.shared
-    @ObservedObject private var scale = UIScale.shared
-    @AppStorage("settingsPage") private var saved = "mounting"
-    /// One page whatever was open last, for a picture.
-    var fixed: String?
-
-    nonisolated static let pages: [SettingsKit.Page] = [
-        .init("mounting", "Mounting", "bolt.horizontal.fill", .orange),
-        .init("drives", "Known drives", "externaldrive.fill", .teal),
-        .init("general", "General", "gearshape.fill", .gray),
-        .init("look", "Look", "paintbrush.fill", .blue),
-        .init("about", "About", "info.circle.fill", .indigo),
-    ]
-    static let facts = SettingsKit.Facts(
+enum AppFacts {
+    static let kit = SettingsKit.Facts(
         name: "NTFSUtil", line: "Write to NTFS drives, safely",
         version: Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? "dev",
         repo: URL(string: "https://github.com/alcatraz627/ntfsutil")!,
@@ -74,36 +31,11 @@ struct SettingsView: View {
                  .init("Rules", "folder", Store.defaultDir.path),
                  .init("Log", "text.alignleft", "~/Library/Logs/ntfsutil/app.log"),
                  .init("Helper", "lock.shield", "/Library/PrivilegedHelperTools/ntfsutil")])
-
-    var body: some View {
-        SettingsKit.Shell(Self.facts, pages: Self.pages, chosen: fixed.map(Binding.constant) ?? $saved,
-                          look: $looks.look, size: size, icon: { mark }, back: { map }) { page in
-            switch page {
-            case "drives": KnownDrivesPage(co: co)
-            case "general": GeneralPage()
-            case "look": LookPage(co: co, look: $looks.look, size: size)
-            case "about": SettingsKit.About(Self.facts, icon: { mark }, back: { map }, checker: { SettingsKit.UpdateButton(Self.facts) })
-            default: MountingPage(co: co)
-            }
-        }
-        .environment(\.settingsKitScale, UIScale.text)
-        .frame(minWidth: sw(660), minHeight: sw(440))
-    }
-
-    private var size: Binding<SettingsKit.Size> {
-        Binding(get: { UIScale.current.kit }, set: { scale.size = UISize($0) })
-    }
-    private var mark: some View { LiveMark(co: co) }
-
-    private var map: some View {
-        let full = co.drives.compactMap { d in d.freeBytes.map { 1 - Double($0) / Double(max(d.facts.sizeBytes, 1)) } }.max()
-        return BlockMap(full: full, working: co.overall == .working)
-    }
 }
 
 /// The app's mark, with a light for each connected drive: green when it can be
 /// written to, amber when it is read-only.
-private struct LiveMark: View {
+struct LiveMark: View {
     @ObservedObject var co: Coordinator
     var body: some View {
         GeometryReader { g in
@@ -159,7 +91,7 @@ private struct SettingLine<C: View>: View {
     }
 }
 
-private struct MountingPage: View {
+struct MountingPage: View {
     @ObservedObject var co: Coordinator
     var body: some View {
         PageBody { PlugPreview(paused: co.paused, rule: co.defaultRule) } content: {
@@ -210,7 +142,7 @@ private struct PlugPreview: View {
     }
 }
 
-private struct KnownDrivesPage: View {
+struct KnownDrivesPage: View {
     @ObservedObject var co: Coordinator
     var body: some View {
         PageBody { EmptyView() } content: {
@@ -239,7 +171,7 @@ private struct KnownDrivesPage: View {
     }
 }
 
-private struct GeneralPage: View {
+struct GeneralPage: View {
     @AppStorage(DockPresence.switcherKey) private var inSwitcher = DockPresence.switcherDefault
     var body: some View {
         PageBody { EmptyView() } content: {
@@ -253,7 +185,7 @@ private struct GeneralPage: View {
     }
 }
 
-private struct LookPage: View {
+struct LookPage: View {
     @ObservedObject var co: Coordinator
     @Binding var look: SettingsKit.Look
     @Binding var size: SettingsKit.Size
@@ -265,7 +197,7 @@ private struct LookPage: View {
             Card(title: "Look", symbol: "paintbrush") {
                 SettingLine(name: "Theme", detail: "System follows the Mac.", symbol: "circle.lefthalf.filled") { SettingsKit.LookPicker($look) }
                 Hairline()
-                SettingLine(name: "Text size", detail: "The panel, the hover card and both windows.", symbol: "textformat.size") { SettingsKit.SizePicker($size) }
+                SettingLine(name: "Text size", detail: "The panel, the hover card and this window.", symbol: "textformat.size") { SettingsKit.SizePicker($size) }
             }
         }
     }

@@ -213,7 +213,7 @@ struct StatusLine: View {
         }
     }
 
-    private var summary: (String, Tone, Bool) {
+    var summary: (String, Tone, Bool) {
         // No summary word until the helper has answered: it decides what the rest means.
         if !co.setupChecked { return ("Checking the helper", .quiet, true) }
         if co.helperLate { return ("The helper did not answer", .caution, false) }
@@ -541,59 +541,94 @@ enum ManagerTab: String, CaseIterable, Identifiable {
     var symbol: String { switch self { case .drives: return "externaldrive"; case .activity: return "list.bullet.rectangle"; case .setup: return "wrench.and.screwdriver" } }
 }
 
+/// Where the window is: a tab, or a page of its Settings tab.
 final class ManagerState: ObservableObject {
-    @Published var tab: ManagerTab = .drives
+    @Published var place = ManagerTab.drives.rawValue
+    var tab: ManagerTab? {
+        get { ManagerTab(rawValue: place) }
+        set { place = newValue?.rawValue ?? place }
+    }
 }
 
+/// The app's one window: the banner, then its tabs. The drives, what happened,
+/// what this Mac still needs, Settings and About.
 struct ManagerView: View {
     @ObservedObject var co: Coordinator
     @ObservedObject var state: ManagerState
     /// The command that installs the privileged helper, shown in Setup.
     var installCommand = "ntfsutil install-helper"
     var loginItemInstalled = false
-    var openSettings: () -> Void = {}
+    @ObservedObject private var looks = LookStore.shared
+    @ObservedObject private var scale = UIScale.shared
+
+    static let tabs: [SettingsKit.Page] = [
+        .init("drives", "Drives", "externaldrive", .blue),
+        .init("activity", "Activity", "list.bullet.rectangle", .orange),
+        .init("setup", "Setup", "wrench.and.screwdriver", .teal),
+        .init("about", "About", "info.circle", .indigo),
+    ]
+    static let settings: [SettingsKit.Page] = [
+        .init("mounting", "Mounting", "bolt.horizontal.fill", .orange),
+        .init("known", "Known drives", "externaldrive.fill", .teal),
+        .init("general", "General", "gearshape.fill", .gray),
+        .init("look", "Look", "paintbrush.fill", .blue),
+    ]
+    private var size: Binding<SettingsKit.Size> {
+        Binding(get: { UIScale.current.kit }, set: { scale.size = UISize($0) })
+    }
 
     var body: some View {
+        let said = StatusLine(co: co).summary
         VStack(alignment: .leading, spacing: 0) {
-            HStack(spacing: sc(4)) {
-                ForEach(ManagerTab.allCases) { t in
-                    Button { state.tab = t } label: {
-                        HStack(spacing: sc(5)) {
-                            Image(systemName: t.symbol).font(.kitIcon(11.5, weight: .medium))
-                            Text(t.title).font(PT.strong)
-                        }
-                        .padding(.horizontal, sc(10)).padding(.vertical, sc(6))
-                        .background(RoundedRectangle(cornerRadius: sc(6)).fill(Color.primary.opacity(state.tab == t ? 0.10 : 0)))
-                        .foregroundStyle(state.tab == t ? AnyShapeStyle(.primary) : AnyShapeStyle(.secondary))
-                    }
-                    .buttonStyle(.plain)
-                }
-                Spacer()
-                if co.paused { StateChip(text: "Automatic mounting paused", tone: .quiet, symbol: "pause.circle") }
-                IconButton(symbol: "gearshape", label: "Settings", help: "Open Settings", action: openSettings)
-            }
-            .padding(.horizontal, PT.rowH).padding(.vertical, sc(8))
-            Hairline()
-            ScrollView {
-                VStack(alignment: .leading, spacing: PT.gap) {
-                    if state.tab != .setup, co.setupChecked {
-                        if co.helperLate {
-                            SetupBanner(text: "The helper did not answer in time.", note: "Until it does, what was last known is shown.") { state.tab = .setup }
-                        } else if let b = co.setup.blocker {
-                            SetupBanner(text: b.sentence, note: "Until then, drives are mounted read-only.") { state.tab = .setup }
-                        }
-                    }
-                    switch state.tab {
-                    case .drives: DrivesTab(co: co)
-                    case .activity: ActivityTab(co: co)
-                    case .setup: SetupTab(co: co, installCommand: installCommand, loginItemInstalled: loginItemInstalled)
-                    }
-                }
-                .padding(PT.rowH)
-                .frame(maxWidth: .infinity, alignment: .leading)
-            }
+            SettingsKit.TopBar(AppFacts.kit, state: said.0, tone: said.1.color, tabs: Self.tabs, settings: Self.settings,
+                               place: $state.place, look: $looks.look, size: size, icon: { LiveMark(co: co) }, back: { map })
+            content.id(state.place).transition(.opacity)
+                .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
         }
-        .frame(minWidth: sw(640), minHeight: sc(420))
+        .animation(NSWorkspace.shared.accessibilityDisplayShouldReduceMotion ? nil : .easeOut(duration: 0.14), value: state.place)
+        .ignoresSafeArea(.container, edges: .top)
+        .environment(\.settingsKitScale, UIScale.text)
+        .frame(minWidth: sw(660), minHeight: sc(460))
+    }
+
+    @ViewBuilder private var content: some View {
+        switch state.place {
+        case "mounting": MountingPage(co: co)
+        case "known": KnownDrivesPage(co: co)
+        case "general": GeneralPage()
+        case "look": LookPage(co: co, look: $looks.look, size: size)
+        case "about":
+            // The map is in the banner just above.
+            SettingsKit.About(AppFacts.kit, icon: { LiveMark(co: co) }, back: { Color.clear }, checker: { SettingsKit.UpdateButton(AppFacts.kit) })
+        default: work
+        }
+    }
+
+    private var work: some View {
+        ScrollView {
+            VStack(alignment: .leading, spacing: PT.gap) {
+                if state.tab != .setup, co.setupChecked {
+                    if co.helperLate {
+                        SetupBanner(text: "The helper did not answer in time.", note: "Until it does, what was last known is shown.") { state.tab = .setup }
+                    } else if let b = co.setup.blocker {
+                        SetupBanner(text: b.sentence, note: "Until then, drives are mounted read-only.") { state.tab = .setup }
+                    }
+                }
+                if co.paused { StateChip(text: "Automatic mounting paused", tone: .quiet, symbol: "pause.circle") }
+                switch state.tab {
+                case .activity: ActivityTab(co: co)
+                case .setup: SetupTab(co: co, installCommand: installCommand, loginItemInstalled: loginItemInstalled)
+                default: DrivesTab(co: co)
+                }
+            }
+            .padding(.horizontal, sw(20)).padding(.vertical, PT.gap)
+            .frame(maxWidth: .infinity, alignment: .leading)
+        }
+    }
+
+    private var map: some View {
+        let full = co.drives.compactMap { d in d.freeBytes.map { 1 - Double($0) / Double(max(d.facts.sizeBytes, 1)) } }.max()
+        return BlockMap(full: full, working: co.overall == .working)
     }
 }
 
@@ -621,15 +656,124 @@ struct DrivesTab: View {
     var body: some View {
         if !co.setupChecked { ArrivingCard(name: nil, flat: true) }
         ForEach(co.arrivingNames, id: \.id) { ArrivingCard(name: $0.name, flat: true) }
-        if co.drives.isEmpty && co.arriving.isEmpty && co.setupChecked {
-            VStack(alignment: .leading, spacing: sc(4)) {
-                Text("No NTFS drive is connected.").font(PT.title)
-                Text("Plug one in and it appears here. Drives in other formats are left to macOS.")
-                    .font(PT.label).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
-            }
-            .padding(.vertical, sc(24))
-        }
+        if co.drives.isEmpty && co.arriving.isEmpty && co.setupChecked { NoDrives(known: co.knownDrives) }
         ForEach(co.drives) { d in DriveCard(co: co, drive: d) }
+    }
+}
+
+/// Nothing plugged in: an empty bay, and the drives this Mac knows, each with
+/// the rule it will get when it comes back.
+struct NoDrives: View {
+    let known: [(serial: String, label: String, rule: Rule)]
+    @State private var over: String?
+    @State private var near = false
+
+    var body: some View {
+        VStack(spacing: sc(14)) {
+            ZStack {
+                RoundedRectangle(cornerRadius: sc(16), style: .continuous)
+                    .strokeBorder(Color.primary.opacity(near ? 0.4 : 0.2), style: StrokeStyle(lineWidth: 1.5, dash: [5, 5]))
+                    .frame(width: sc(150), height: sc(84))
+                Image(systemName: "externaldrive.fill").font(.kitIcon(34)).foregroundStyle(Color.blue.opacity(near ? 0.75 : 0.35))
+                    .offset(x: near ? 0 : sc(26))
+                HStack(spacing: sc(3)) {
+                    ForEach(0..<3, id: \.self) { i in
+                        Image(systemName: "chevron.left").font(.kitIcon(10, weight: .bold)).foregroundStyle(Color.blue.opacity(near ? 0 : 0.55 - Double(i) * 0.16))
+                    }
+                }
+                .offset(x: -sc(30))
+            }
+            .contentShape(Rectangle())
+            .onHover { near = $0 }
+            .animation(NSWorkspace.shared.accessibilityDisplayShouldReduceMotion ? nil : .spring(response: 0.35, dampingFraction: 0.75), value: near)
+            VStack(spacing: sc(3)) {
+                Text("No NTFS drive is connected").font(PT.title)
+                Text("Plug one in and it appears here. Drives in other formats are left to macOS.")
+                    .font(PT.label).foregroundStyle(.secondary).multilineTextAlignment(.center).fixedSize(horizontal: false, vertical: true)
+            }
+            if !known.isEmpty {
+                VStack(spacing: sc(6)) {
+                    Text("Known drives").font(PT.section).foregroundStyle(.secondary)
+                    Flow(spacing: sc(6)) {
+                        ForEach(known.prefix(8), id: \.serial) { k in
+                            HStack(spacing: sc(5)) {
+                                Image(systemName: k.rule == .readWrite ? "pencil.circle" : k.rule == .ignore ? "eye.slash" : k.rule == .ask ? "questionmark.circle" : "lock.circle")
+                                    .font(.kitIcon(11)).foregroundStyle(.blue)
+                                Text(k.label).font(PT.label)
+                                if over == k.serial { Text(k.rule.title).font(PT.caption).foregroundStyle(.secondary).transition(.opacity) }
+                            }
+                            .padding(.horizontal, sc(9)).padding(.vertical, sc(5))
+                            .background(Capsule().fill(Color.primary.opacity(over == k.serial ? 0.1 : 0.05)))
+                            .onHover { if $0 { over = k.serial } else if over == k.serial { over = nil } }
+                            .tip("When plugged in: \(k.rule.title)")
+                        }
+                    }
+                    .animation(.easeOut(duration: 0.14), value: over)
+                }
+                .padding(.top, sc(6))
+            }
+        }
+        .frame(maxWidth: .infinity).padding(.vertical, sc(28))
+    }
+}
+
+/// How full a drive is, as a row of blocks. Pointing at one says how much of the
+/// drive lies up to there. While the drive is being worked on, light runs along it.
+struct SpaceBlocks: View {
+    let drive: Drive
+    @State private var over: Int?
+    private let count = 44
+
+    var body: some View {
+        let total = Double(max(drive.facts.sizeBytes, 1))
+        VStack(alignment: .leading, spacing: sc(4)) {
+            if let free = drive.freeBytes {
+                let used = 1 - Double(free) / total, lit = Int((used * Double(count)).rounded(.up))
+                let tint: Color = used > 0.95 ? Tone.bad.color : used > 0.85 ? Tone.caution.color : .blue
+                HStack(spacing: 2) {
+                    ForEach(0..<count, id: \.self) { i in
+                        RoundedRectangle(cornerRadius: 1.5)
+                            .fill(i < lit ? tint.opacity(over.map { i <= $0 } == true ? 1 : 0.7) : Color.primary.opacity(over.map { i <= $0 } == true ? 0.24 : 0.1))
+                            .scaleEffect(y: over == i ? 1.35 : 1)
+                    }
+                }
+                .frame(height: sc(11))
+                .overlay { if drive.inMotion { RunningLight() } }
+                .contentShape(Rectangle())
+                .overlay {
+                    GeometryReader { g in
+                        Color.clear.contentShape(Rectangle()).onContinuousHover { p in
+                            if case .active(let at) = p { over = min(max(Int(at.x / g.size.width * CGFloat(count)), 0), count - 1) } else { over = nil }
+                        }
+                    }
+                }
+                .animation(.easeOut(duration: 0.12), value: over)
+                .accessibilityHidden(true)
+            }
+            Text(over.map(said) ?? drive.capacity).font(PT.label).monospacedDigit().textSelection(.enabled)
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+    }
+
+    private func said(_ i: Int) -> String {
+        let total = Double(drive.facts.sizeBytes), used = total - Double(drive.freeBytes ?? 0), at = total * Double(i + 1) / Double(count)
+        return at <= used ? "\(sizeText(Int64(used))) used, \(Int((used / total * 100).rounded()))% full" : "\(sizeText(Int64(total - used))) free"
+    }
+}
+
+/// A soft light that runs from left to right for as long as it is shown.
+private struct RunningLight: View {
+    @State private var on = false
+    var body: some View {
+        GeometryReader { g in
+            if !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion {
+                LinearGradient(colors: [.white.opacity(0), .white.opacity(0.55), .white.opacity(0)], startPoint: .leading, endPoint: .trailing)
+                    .frame(width: g.size.width * 0.3).offset(x: on ? g.size.width : -g.size.width * 0.3)
+                    .animation(.linear(duration: 1.3).repeatForever(autoreverses: false), value: on)
+                    .onAppear { on = true }
+            }
+        }
+        .clipped().allowsHitTesting(false)
     }
 }
 
@@ -648,7 +792,10 @@ struct DriveCard: View {
             }
             DriveWorkNote(drive: drive)
             Grid(alignment: .leadingFirstTextBaseline, horizontalSpacing: sc(12), verticalSpacing: sc(4)) {
-                fact("Space", drive.capacity)
+                GridRow {
+                    Text("Space").font(PT.caption).foregroundStyle(.secondary)
+                    SpaceBlocks(drive: drive)
+                }
                 fact("Connection", "\(drive.facts.bus.isEmpty ? "External" : drive.facts.bus), \(drive.facts.diskID)",
                      help: "The bus, and the disk identifier Disk Utility shows")
                 fact("Folder", drive.mountPoint ?? "Not mounted", mono: drive.mountPoint != nil)

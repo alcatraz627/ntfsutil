@@ -4,6 +4,21 @@ Newest first. Versions match `VERSION` and the GitHub release tags.
 
 ## Unreleased
 
+## 1.5.0 (2026-12-23)
+
+### Added
+- A desktop widget: every NTFS drive that is plugged in, whether it can be written to,
+  how full it is, and whether it is safe to unplug.
+- A drive's space is a row of blocks. Point at it to see what is used and what is free.
+- With no drive connected, the window shows the drives this Mac knows and the rule each
+  one gets when it comes back.
+- What the app costs the Mac, in the banner and on About, when sys-monitor is there to measure it.
+
+### Changed
+- One window. Settings and About are tabs of it, next to Drives, Activity and Setup, and
+  the second window is gone. Cmd-, opens Settings on the page that was open last.
+- The banner with the block map, the theme and the text size is at the top of every tab.
+
 ## 1.4.0 (2026-12-22)
 
 ### Added

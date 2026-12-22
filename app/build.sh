@@ -103,6 +103,14 @@ if [ "$MODE" = "--install" ]; then
   mkdir -p "$HOME/Applications" "$(dirname "$PLIST")" "$(dirname "$LOG")"
   [ -d "$INSTALL_APP" ] && discard "$INSTALL_APP"
   cp -R "$BUILD_APP" "$INSTALL_APP"
+  # The widget goes into the installed copy only: two bundles with the same
+  # widget would both register it. The app is signed again after it, and not
+  # with --deep, which would take the widget's sandbox away.
+  if "$ROOT/Widget/build-widget.sh" "$INSTALL_APP"; then
+    /usr/bin/codesign --sign - --force -r="designated => identifier \"$BUNDLE_ID\"" "$INSTALL_APP" >/dev/null 2>&1
+  else
+    echo "[build] WARN: widget not built; the app is installed without it"
+  fi
   cat > "$PLIST" <<EOF
 <?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
