@@ -28,7 +28,7 @@ bash tests/cli-parity.sh               # the CLI
 bash tests/scenarios.sh                # scripted situations through the real coordinator
 bash tests/live-app.sh                 # the real app against real disk events (stop the app first)
 app/build/NTFSUtil.app/Contents/MacOS/NTFSUtil --probe-engine     # the decision table
-app/build/NTFSUtil.app/Contents/MacOS/NTFSUtil --snapshot out.png --fixture <name> --view menu|hover|drives|activity|setup [--light]
+app/build/NTFSUtil.app/Contents/MacOS/NTFSUtil --snapshot out.png --fixture <name> --view menu|hover|drives|activity|setup|settings-<page> [--light]
 ```
 
 `--list-fixtures` lists every state a snapshot can draw. To stop the installed
@@ -58,7 +58,7 @@ download: the driver is GPLv2 and built on each machine.
 - Match mount points by their resolved path. `/var` and `/tmp` are links, and
   the mount table lists `/private/...`.
 - The app follows the shared Mac app standard:
-  `~/.claude/features/macos-menubar-widget.md` §15.
+  `~/.claude/features/mac-apps/`.
 - The app menu, Dock presence and translucent backdrop come from ClaudeMacKit,
   a copy in `app/Vendor/ClaudeMacKit/` that `build.sh` compiles. Never edit it:
   change the kit (`~/Code/Claude/claude-mac-kit`) and run its `scripts/kit-sync.sh`.

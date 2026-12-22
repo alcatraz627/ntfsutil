@@ -46,7 +46,7 @@ Each drive is remembered by its NTFS serial number and has one rule.
 | Ask each time | Left read-only, and you are asked once. This is the rule for a drive never seen before, so nothing new is written to until you say so. |
 | Read and write | Mounted for writing, if every check passes. |
 | Read only | Left on the macOS read-only mount. No third-party driver runs. |
-| Ignore this drive | Not shown and not touched. Bring it back from Setup. |
+| Ignore this drive | Not shown and not touched. Bring it back from Settings > Known drives. |
 
 "Pause" in the menu stops all automatic mounting until you resume. Drives already
 mounted are left alone, and a click still works.

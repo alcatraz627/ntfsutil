@@ -19,6 +19,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
     private var status: StatusController!
     private var window: NSWindow?
     private let managerState = ManagerState()
+    private lazy var settings = SettingsWindow(co: co)
     private var timer: Timer?
     private var watching: Set<AnyCancellable> = []
     private var lockFD: Int32 = -1
@@ -36,7 +37,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
         co = Coordinator(store: Store(dir: Store.defaultDir), mounter: SudoMounter(), ops: SystemDiskOps())
         co.notify = { [weak self] title, body in self?.post(title, body) }
 
-        status = StatusController(co: co) { [weak self] tab in self?.showManager(tab) }
+        status = StatusController(co: co, openSettings: { [weak self] in self?.openSettings() }) { [weak self] tab in self?.showManager(tab) }
+        LookStore.shared.look.apply()
         AppMenu.install(appName: "NTFSUtil", settings: (self, #selector(openSettings)))
 
         DistributedNotificationCenter.default().addObserver(forName: .init("io.github.alcatraz627.ntfsutil.show"), object: nil, queue: .main) { [weak self] _ in
@@ -98,7 +100,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
             let command = repo.isEmpty ? "ntfsutil install-helper" : "bash \"\(repo)/ntfsutil.sh\" install-helper"
             let agent = FileManager.default.fileExists(atPath: NSHomeDirectory() + "/Library/LaunchAgents/io.github.alcatraz627.ntfsutil.plist")
             let root = ScaledRoot {
-                ManagerView(co: self.co, state: self.managerState, installCommand: command, loginItemInstalled: agent)
+                ManagerView(co: self.co, state: self.managerState, installCommand: command, loginItemInstalled: agent) { [weak self] in self?.openSettings() }
                     .background(VisualEffect(material: .underWindowBackground).ignoresSafeArea())
             }
             let w = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 700, height: 600),
@@ -121,7 +123,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
         window?.makeKeyAndOrderFront(nil)
     }
 
-    @objc private func openSettings() { showManager(.setup) }
+    @objc private func openSettings() { settings.show() }
 
     func windowWillClose(_ notification: Notification) {
         // Back to a menu-bar-only app, with no Dock icon.

@@ -22,6 +22,7 @@ INSTALL_APP="$HOME/Applications/$APP_NAME.app"
 PLIST="$HOME/Library/LaunchAgents/$BUNDLE_ID.plist"
 LOG="$HOME/Library/Logs/ntfsutil/app.log"
 MODE="${1:-}"
+source "$ROOT/sdk.sh"   # an SDK the command line tools can build SwiftUI with
 
 discard() { if command -v trash >/dev/null 2>&1; then trash "$@"; else rm -rf "$@"; fi; }
 
@@ -86,6 +87,8 @@ cat > "$STAGE/Contents/Info.plist" <<EOF
 EOF
 # Where the repo is, so the Setup tab can show the exact command to run.
 printf '%s\n' "$REPO" > "$STAGE/Contents/Resources/repo-path"
+# What the About page shows as release notes.
+cp "$REPO/CHANGELOG.md" "$STAGE/Contents/Resources/CHANGELOG.md"
 # The app icon, made from assets/icon.svg by make-icon.sh.
 cp "$REPO/app/AppIcon.icns" "$STAGE/Contents/Resources/AppIcon.icns"
 # Ad-hoc signature, with the bundle id as the requirement so a permission

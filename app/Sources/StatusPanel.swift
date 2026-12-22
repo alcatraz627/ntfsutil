@@ -77,6 +77,7 @@ extension View {
 final class StatusController: NSObject {
     private let co: Coordinator
     private let openManager: (ManagerTab) -> Void
+    private let openSettings: () -> Void
     private let statusItem = NSStatusBar.system.statusItem(withLength: NSStatusItem.variableLength)
     private let menuPanel = AnchoredPanel(interactive: true)
     private let hoverPanel = AnchoredPanel(interactive: false)
@@ -84,9 +85,10 @@ final class StatusController: NSObject {
     private var hoverWork: DispatchWorkItem?
     private var watching: Set<AnyCancellable> = []
 
-    init(co: Coordinator, openManager: @escaping (ManagerTab) -> Void) {
+    init(co: Coordinator, openSettings: @escaping () -> Void, openManager: @escaping (ManagerTab) -> Void) {
         self.co = co
         self.openManager = openManager
+        self.openSettings = openSettings
         super.init()
         guard let button = statusItem.button else { return }
         button.target = self
@@ -174,6 +176,7 @@ final class StatusController: NSObject {
         let view = ScaledRoot {
             MenuPanel(co: self.co,
                       openManager: { [weak self] tab in self?.closeMenu(); self?.openManager(tab) },
+                      openSettings: { [weak self] in self?.closeMenu(); self?.openSettings() },
                       quit: { NSApp.terminate(nil) })
                 .panelSurface()
         }

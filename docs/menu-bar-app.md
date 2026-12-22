@@ -48,7 +48,7 @@ when you press Esc or click anywhere else.
   eject, show in Finder, quick check). A new drive asks once: always write, or
   keep read-only.
 - **Bottom row:** *Manager* opens the window. The icons on the right open the
-  Activity log, Setup, and quit the app.
+  Activity log, Settings, and quit the app.
 
 ## The manager window
 
@@ -58,17 +58,24 @@ Open it from the panel. It has three tabs:
   (ask, read and write, read only, ignore).
 - **Activity:** every mount, unmount and refusal, newest first, with the
   reason. *Copy all* puts the whole log on the clipboard.
-- **Setup:** the settings and checks below.
+- **Setup:** whether the helper, FUSE-T and the driver's self-test are in place,
+  with the one thing to do about each.
 
-| Setup section | What it holds |
+## Settings
+
+Cmd-, or the gear in the panel or the manager window.
+
+| Page | What it holds |
 |---|---|
-| This Mac | Whether the helper, FUSE-T and the driver's self-test are in place, with the one thing to do about each |
-| Automatic mounting | The Auto-mount switch, the rule for drives never seen before, and text size |
+| Mounting | The Auto-mount switch and the rule for drives never seen before, under a picture of what a new drive will do |
 | Known drives | Every drive seen before. Its rule can be changed while it is unplugged |
+| General | Whether the app shows in the Dock and app switchers while a window is open |
+| Look | Theme and text size, also at the foot of the sidebar |
+| About | What the app costs, what changed in each version, links, where its files are, and a check for updates |
 
-While the window is open the app shows in the Dock, in Cmd-Tab and in app
-switchers such as AltTab. When you close it, the app goes back to the menu bar
-only.
+With *Show in Dock and app switcher* on, the app shows in the Dock, in Cmd-Tab
+and in app switchers such as AltTab while a window is open. When you close it,
+the app goes back to the menu bar only.
 
 ## Quitting
 

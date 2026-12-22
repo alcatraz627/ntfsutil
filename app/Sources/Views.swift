@@ -340,14 +340,17 @@ extension View {
 struct MenuPanel: View {
     @ObservedObject var co: Coordinator
     var openManager: (ManagerTab) -> Void = { _ in }
+    var openSettings: () -> Void = {}
     var quit: () -> Void = {}
     /// What the pointer is over says its phrase here, because a panel like this
     /// never shows a tooltip.
     @State private var hint: String
 
-    init(co: Coordinator, openManager: @escaping (ManagerTab) -> Void = { _ in }, quit: @escaping () -> Void = {}, hint: String = "") {
+    init(co: Coordinator, openManager: @escaping (ManagerTab) -> Void = { _ in },
+         openSettings: @escaping () -> Void = {}, quit: @escaping () -> Void = {}, hint: String = "") {
         self.co = co
         self.openManager = openManager
+        self.openSettings = openSettings
         self.quit = quit
         _hint = State(initialValue: hint)
     }
@@ -461,7 +464,7 @@ struct MenuPanel: View {
             }
             Spacer()
             IconButton(symbol: "list.bullet.rectangle", label: "Activity", help: "Open the activity log") { openManager(.activity) }
-            IconButton(symbol: "gearshape", label: "Setup", help: "Open Setup and rules") { openManager(.setup) }
+            IconButton(symbol: "gearshape", label: "Settings", help: "Open Settings and rules", action: openSettings)
             IconButton(symbol: "power", label: "Quit", help: "Quit NTFSUtil") { quit() }
         }
     }
@@ -548,6 +551,7 @@ struct ManagerView: View {
     /// The command that installs the privileged helper, shown in Setup.
     var installCommand = "ntfsutil install-helper"
     var loginItemInstalled = false
+    var openSettings: () -> Void = {}
 
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
@@ -566,6 +570,7 @@ struct ManagerView: View {
                 }
                 Spacer()
                 if co.paused { StateChip(text: "Automatic mounting paused", tone: .quiet, symbol: "pause.circle") }
+                IconButton(symbol: "gearshape", label: "Settings", help: "Open Settings", action: openSettings)
             }
             .padding(.horizontal, PT.rowH).padding(.vertical, sc(8))
             Hairline()
@@ -774,9 +779,7 @@ struct SetupTab: View {
     @ObservedObject var co: Coordinator
     let installCommand: String
     let loginItemInstalled: Bool
-    @ObservedObject private var scale = UIScale.shared
     @State private var copied = false
-    @AppStorage(DockPresence.switcherKey) private var showsInSwitcher = DockPresence.switcherDefault
 
     var body: some View {
         Card(title: "This Mac", symbol: "desktopcomputer") {
@@ -850,62 +853,6 @@ struct SetupTab: View {
             Hairline()
             row("Starts at login", loginItemInstalled ? "Yes" : "No", loginItemInstalled ? .good : .quiet,
                 "While the app is not running, drives are not unmounted before sleep.")
-        }
-
-        Card(title: "Automatic mounting", symbol: "bolt.horizontal") {
-            HStack(alignment: .firstTextBaseline) {
-                rowText("Mount drives automatically", "When off, every drive is left read-only until you choose otherwise.")
-                Spacer(minLength: 8)
-                Toggle("Mount drives automatically", isOn: Binding(get: { !co.paused }, set: { on in Task { await co.setPaused(!on) } })).labelsHidden().toggleStyle(.switch).controlSize(.small)
-            }
-            .padding(.horizontal, PT.rowH).padding(.vertical, PT.rowV)
-            Hairline()
-            HStack(alignment: .firstTextBaseline) {
-                rowText("A drive never seen before", "\"Ask each time\" leaves it read-only until you answer once.")
-                Spacer(minLength: 8)
-                RulePicker(rule: co.defaultRule, help: "Rule for drives not seen before") { co.setDefaultRule($0) }
-            }
-            .padding(.horizontal, PT.rowH).padding(.vertical, PT.rowV)
-            Hairline()
-            HStack(alignment: .firstTextBaseline) {
-                rowText("Text size", "Applies to this window and the menu.")
-                Spacer(minLength: 8)
-                Picker("Text size", selection: $scale.size) {
-                    ForEach(UISize.allCases, id: \.self) { Text($0.title).tag($0) }
-                }
-                .labelsHidden().pickerStyle(.segmented).fixedSize()
-            }
-            .padding(.horizontal, PT.rowH).padding(.vertical, PT.rowV)
-            Hairline()
-            HStack(alignment: .firstTextBaseline) {
-                rowText("Show in Dock and app switcher", "While this window is open. macOS shows the two together.")
-                Spacer(minLength: 8)
-                Toggle("Show in Dock and app switcher", isOn: $showsInSwitcher).labelsHidden().toggleStyle(.switch).controlSize(.small)
-                    .onChange(of: showsInSwitcher) { DockPresence.apply() }
-            }
-            .padding(.horizontal, PT.rowH).padding(.vertical, PT.rowV)
-        }
-
-        Card(title: "Known drives", symbol: "externaldrive.badge.checkmark") {
-            if co.knownDrives.isEmpty {
-                Text("Drives are listed here once they have been plugged in, so their rule can be changed while they are away.")
-                    .font(PT.label).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
-                    .padding(.horizontal, PT.rowH).padding(.vertical, PT.rowV)
-            }
-            ForEach(Array(co.knownDrives.enumerated()), id: \.element.serial) { i, k in
-                if i > 0 { Hairline() }
-                HStack(alignment: .firstTextBaseline) {
-                    VStack(alignment: .leading, spacing: sc(2)) {
-                        Text(k.label).font(PT.label)
-                        Text("Serial \(k.serial)").font(PT.mono).foregroundStyle(.secondary)
-                    }
-                    Spacer(minLength: 8)
-                    RulePicker(rule: k.rule) { co.setRule($0, serial: k.serial) }
-                    Button { co.forget(serial: k.serial) } label: { Image(systemName: "trash").font(.kitIcon(11)) }
-                        .buttonStyle(.borderless).tip("Forget this drive and its rule").accessibilityLabel("Forget this drive")
-                }
-                .padding(.horizontal, PT.rowH).padding(.vertical, PT.rowV)
-            }
         }
     }
 

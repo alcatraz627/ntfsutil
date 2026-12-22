@@ -5,7 +5,7 @@
 //
 //   --probe-engine                       the table of decision cases
 //   --sim <folder> <script>              a scripted scenario on image files
-//   --snapshot <out.png> --fixture <name> [--view menu|hover|drives|activity|setup|quit] [--light] [--size sm|md|lg] [--hint <text>]
+//   --snapshot <out.png> --fixture <name> [--view menu|hover|drives|activity|setup|quit|settings-<page>] [--light] [--size sm|md|lg] [--hint <text>]
 //   --list-fixtures
 
 import AppKit

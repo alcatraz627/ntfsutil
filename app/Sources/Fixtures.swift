@@ -26,6 +26,8 @@ enum Snapshot {
         case "quit": content = AnyView(QuitNotice(wait: Coordinator.exitWait).padding(14).background(Color.gray.opacity(0.35)))
         case "activity": state.tab = .activity; content = AnyView(manager(co, state))
         case "setup": state.tab = .setup; content = AnyView(manager(co, state))
+        case _ where view.hasPrefix("settings-"):
+            content = AnyView(SettingsView(co: co, fixed: String(view.dropFirst(9))).frame(width: sw(740), height: sw(560)))
         default: state.tab = .drives; content = AnyView(manager(co, state))
         }
         let host = NSHostingView(rootView: content.background(Color(nsColor: .windowBackgroundColor)))

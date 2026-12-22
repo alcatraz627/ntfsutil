@@ -4,6 +4,21 @@ Newest first. Versions match `VERSION` and the GitHub release tags.
 
 ## Unreleased
 
+## 1.4.0 (2026-12-22)
+
+### Added
+- A Settings window (Cmd-, or the gear in the panel and the manager window) with
+  pages for mounting, known drives, general, look and about. The Mounting page
+  shows what a new drive will do with the settings as they are.
+- Theme (System, Light, Dark), beside the text size at the foot of the sidebar.
+- An About page: what the app costs, what changed in each version, links, where
+  its files are, and a check for updates that runs only when pressed.
+
+### Changed
+- The mounting switches, the rules for known drives, the text size and the Dock
+  switch moved from the manager's Setup tab to Settings. Setup keeps whether this
+  Mac is ready to write.
+
 ## 1.3.0 (2026-12-03)
 
 ### Added
