@@ -331,6 +331,11 @@ func probeScreens() -> [String] {
     func typed(_ keys: String) -> String { KitCommand.run("/bin/zsh", ["-c", TerminalCommand.script("printf ran")], limit: 10, input: Data(keys.utf8)).text }
     check("setup: the command runs after Return, and not when the window is closed", [typed("\n").hasSuffix("ran"), typed("").hasSuffix("ran")], [true, false])
 
+    check("flags: none starts the app, and so do the ones macOS adds", [Flags.answer([]) == nil, Flags.answer(["-NSTreatUnknownArgumentsAsOpen", "NO"]) == nil], [true, true])
+    check("flags: help is answered", Flags.answer(["--help"])?.code, 0)
+    check("flags: one that is not known is refused, also beside one that is", [["--halp"], ["--light"], ["--list-fixtures", "--drak"]].map { Flags.answer($0)?.code }, [2, 2, 2])
+    check("flags: a picture is still drawn", Flags.answer(["--snapshot", "a.png", "--hint", "-x", "--light"]) == nil, true)
+
     let old = dir.appendingPathComponent("app.lock").path
     if case .mine(let fd) = SingleInstance.lock(old) {
         check("one copy: a version with the old lock counts as running", AppDelegate.isOnlyCopy(in: dir, id: "ntfsutil-probe"), false)

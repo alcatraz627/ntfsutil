@@ -5,14 +5,56 @@
 //
 //   --probe-engine                       the table of decision cases, and what the screens say
 //   --sim <folder> <script>              a scripted scenario on image files
-//   --snapshot <out.png> --fixture <name> [--view menu|hover|drives|activity|setup|quit|settings-<page>] [--light] [--size sm|md|lg] [--hint <text>]
-//   --rehearse <folder> "steps" [--fixture <name>]   the window used by keys and clicks (KitRehearsal)
+//   --snapshot <out.png> --fixture <name> [--view menu|hover|drives|activity|setup|quit|settings-<page>] [--light] [--size xs|sm|md|lg|xl] [--hint <text>]
+//   --rehearse <folder> "steps" [--fixture <name>] [--view menu]   the window, or the panel, used by keys and clicks (KitRehearsal)
 //   --list-fixtures
 
 import AppKit
 import SwiftUI
 
+/// The flags this program takes. Anything else is answered with the list, so a
+/// mistyped flag never starts the app.
+enum Flags {
+    static let help = """
+    NTFSUtil, the menu bar app. With no flags it starts.
+
+      --help                         this list
+      --probe-engine                 check the decisions and what the screens say
+      --list-fixtures                the made-up situations a picture can show
+      --snapshot <out.png>           draw one picture and end
+          --fixture <name>  --view menu|hover|drives|activity|setup|quit|settings-<page>
+          --light  --size xs|sm|md|lg|xl  --hint <text>
+      --rehearse <folder> <steps>    use the window by keys and clicks, out of sight
+          --fixture <name>  --view menu
+      --sim <folder> <script>        play a script on image files
+          --helper <path>
+
+    """
+    /// The flags that do something, with how many words follow each.
+    private static let verbs = ["--probe-engine": 0, "--list-fixtures": 0, "--snapshot": 1, "--rehearse": 2, "--sim": 2]
+    private static let options = ["--fixture": 1, "--view": 1, "--size": 1, "--hint": 1, "--helper": 1, "--light": 0]
+
+    /// What to print and end with, or nil to go on.
+    static func answer(_ args: [String]) -> (text: String, code: Int32)? {
+        // macOS starts apps with settings of its own.
+        guard let first = args.first, !["-NS", "-Apple", "-psn"].contains(where: first.hasPrefix) else { return nil }
+        if args.contains("--help") || args.contains("-h") { return (help, 0) }
+        var i = 0, verb = false
+        while i < args.count {
+            guard let takes = verbs[args[i]] ?? options[args[i]] else { return ("Unknown: \(args[i])\n\n" + help, 2) }
+            guard i + takes < args.count else { return ("\(args[i]) needs \(takes == 1 ? "a value" : "\(takes) values")\n\n" + help, 2) }
+            if verbs[args[i]] != nil { verb = true }
+            i += takes + 1
+        }
+        return verb ? nil : (help, 2)
+    }
+}
+
 let args = Array(CommandLine.arguments.dropFirst())
+if let said = Flags.answer(args) {
+    print(said.text, terminator: "")
+    exit(said.code)
+}
 func argAfter(_ flag: String) -> String? {
     guard let i = args.firstIndex(of: flag), i + 1 < args.count else { return nil }
     return args[i + 1]
@@ -48,7 +90,7 @@ if args.contains("--list-fixtures") {
 
 // Uses the real window by keys and clicks, out of sight, on made-up drives.
 if let i = args.firstIndex(of: "--rehearse"), i + 2 < args.count {
-    exit(MainActor.assumeIsolated { Snapshot.rehearse(fixture: argAfter("--fixture") ?? "two-drives", into: args[i + 1], steps: args[i + 2]) })
+    exit(MainActor.assumeIsolated { Snapshot.rehearse(fixture: argAfter("--fixture") ?? "two-drives", menu: argAfter("--view") == "menu", into: args[i + 1], steps: args[i + 2]) })
 }
 
 if let out = argAfter("--snapshot") {
