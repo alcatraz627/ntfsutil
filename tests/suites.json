@@ -1,0 +1,116 @@
+{
+ "copy_setup": "ln -s ~/Code/Personal/ntfsutil/vendor vendor",
+ "suites": [
+  {
+   "name": "engine",
+   "run": "bash app/build.sh >/dev/null && app/build/NTFSUtil.app/Contents/MacOS/NTFSUtil --probe-engine",
+   "set": "core",
+   "count": "(\\d+) passed",
+   "alone": true,
+   "proves": "every rule about when a drive may be written to"
+  },
+  {
+   "name": "scenarios",
+   "run": "bash app/build.sh >/dev/null && bash tests/scenarios.sh",
+   "set": "drives",
+   "when": [
+    "app/Sources/*",
+    "root/*",
+    "tests/scenarios.sh"
+   ],
+   "count": "(\\d+) scenarios run",
+   "alone": true,
+   "proves": "whole situations on image files: pulled, power cut, sleep, clones, hibernated Windows. No real drive"
+  },
+  {
+   "name": "helper",
+   "run": "bash tests/helper.sh",
+   "set": "drives",
+   "when": [
+    "root/*",
+    "tests/helper.sh"
+   ],
+   "alone": true,
+   "proves": "the root helper refuses what could harm a drive, on image files"
+  },
+  {
+   "name": "cli",
+   "run": "bash tests/cli-parity.sh",
+   "set": "cli",
+   "when": [
+    "ntfsutil.sh",
+    "disklib.py",
+    "selftest.sh",
+    "tests/cli-parity.sh"
+   ],
+   "alone": true,
+   "proves": "the commands people type still answer as they did"
+  },
+  {
+   "name": "hands",
+   "run": "s4s run --for 5m --needs screen,apps --why \"NTFSUtil with the real pointer\" -- swift ~/Code/Claude/claude-mac-kit/tools/live-check.swift \"NTFSUtil\" \"$(mktemp -d)\"",
+   "set": "full",
+   "alone": true,
+   "timeout": 7200,
+   "proves": "the installed app opens, closes and reopens its panel by the real icon"
+  }
+ ],
+ "breaks": [
+  {
+   "name": "a click does not override a write that was cut off",
+   "file": "app/Sources/Engine.swift",
+   "find": "if s.sessionOpen && !acceptRisk {",
+   "replace": "if s.sessionOpen && acceptRisk {",
+   "suite": "engine"
+  },
+  {
+   "name": "a drive pulled while writing comes back read-only",
+   "file": "app/Sources/Engine.swift",
+   "find": "if s.sessionOpen { return",
+   "replace": "if s.sessionOpen && s.held { return",
+   "suite": "engine"
+  },
+  {
+   "name": "an internal disk is never touched",
+   "file": "app/Sources/Engine.swift",
+   "find": "if s.facts.isInternal { return .leaveAlone }",
+   "replace": "",
+   "suite": "engine"
+  },
+  {
+   "name": "no writing until the driver is proven",
+   "file": "app/Sources/Engine.swift",
+   "find": "if !driverProven { return .driverUnproven }",
+   "replace": "",
+   "suite": "engine"
+  },
+  {
+   "name": "a drive unmounted by hand stays unmounted",
+   "file": "app/Sources/Engine.swift",
+   "find": "if s.held && s.trigger != .plug {",
+   "replace": "if s.held && s.trigger == .plug {",
+   "suite": "engine"
+  },
+  {
+   "name": "vanishing while writable counts as a pull",
+   "file": "app/Sources/Engine.swift",
+   "find": "case .writable, .mounting, .unmounting: return true",
+   "replace": "case .writable, .mounting, .unmounting: return false",
+   "suite": "engine"
+  },
+  {
+   "name": "Windows asleep on the drive means no writing",
+   "file": "root/ntfsutil-root",
+   "find": "[ \"$P_HIBERNATED\" = \"false\" ] || reply 25",
+   "replace": "true || reply 25",
+   "suite": "scenarios"
+  },
+  {
+   "name": "a drive and its clone are never both written to",
+   "file": "root/ntfsutil-root",
+   "find": "if session_open \"$serial\" && session_twin_live \"$serial\"; then",
+   "replace": "if false; then",
+   "suite": "scenarios"
+  }
+ ]
+}

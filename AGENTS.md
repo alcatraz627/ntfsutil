@@ -28,6 +28,7 @@ bash tests/helper.sh                   # the root helper, in dev mode on image f
 bash tests/cli-parity.sh               # the CLI
 bash tests/scenarios.sh                # scripted situations through the real coordinator
 bash tests/live-app.sh                 # the real app against real disk events (stop the app first)
+python3 ~/.claude/scripts/suites/suites.py changed   # core, and what your files call for; `breaks` tests the tests (tests/suites.json)
 app/build/NTFSUtil.app/Contents/MacOS/NTFSUtil --probe-engine     # the decision table
 app/build/NTFSUtil.app/Contents/MacOS/NTFSUtil --snapshot out.png --fixture <name> --view menu|hover|drives|activity|setup|settings-<page> [--light]
 ```
