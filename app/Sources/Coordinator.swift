@@ -14,7 +14,12 @@ import SwiftUI
 /// One NTFS volume as the owner sees it.
 struct Drive: Identifiable, Equatable {
     var facts: VolumeFacts
-    var phase: Phase
+    var phase: Phase {
+        didSet {
+            // Only a mounted drive can be slow to answer.
+            switch phase { case .readOnly, .safeToUnplug: (unresponsive, freeUnknown) = (false, false); default: break }
+        }
+    }
     var rule: Rule
     /// The helper has a write session for this drive that never closed.
     var sessionOpen = false
@@ -29,9 +34,11 @@ struct Drive: Identifiable, Equatable {
     /// The last thing that went wrong for this drive, in plain words.
     var failure: String?
     var freeBytes: Int64?
+    /// Mounted, but asking for its free space gave an error.
+    var freeUnknown = false
     var note: String?
     /// The result of the last quick check, ready to show.
-    var checkResult: [String]?
+    var checkResult: CheckResult?
     var stayedThroughSleep = false
     /// Mounted, but the last look at it got no answer in time.
     var unresponsive = false
@@ -57,6 +64,13 @@ struct Drive: Identifiable, Equatable {
         busySince = Date(); workVerb = verb; workLimit = limit; queued = false
     }
     mutating func endWork() { busySince = nil; workVerb = nil; workLimit = nil }
+
+    /// Take in how the drive answered about its free space. An error is not silence.
+    mutating func took(_ r: FreeReading) {
+        if case .bytes(let n) = r { freeBytes = n } else { freeBytes = nil }
+        freeUnknown = r == .failed
+        unresponsive = r == .late && isDriverMounted
+    }
 }
 
 @MainActor
@@ -123,7 +137,7 @@ final class Coordinator: ObservableObject {
     var awayDrives: [(serial: String, label: String, rule: Rule)] { knownDrives.filter { $0.rule != .ignore } }
 
     var overall: Engine.Overall {
-        Engine.overall(phases: drives.map(\.phase), paused: paused, setupBlocked: !setup.ready)
+        Engine.overall(drives, paused: paused)
     }
 
     // ── Setup ───────────────────────────────────────────────────────────────
@@ -217,9 +231,10 @@ final class Coordinator: ObservableObject {
         drive.sessionSince = held?.sessionSince
 
         // Already mounted by a driver, from a terminal or before a restart of
-        // this app: take it as found. Nothing is remounted.
+        // this app: take it as found. Nothing is remounted, and nothing is known
+        // about why one is read-only.
         if held?.driverRunning == true, let mp = held?.mountPoint, !mp.isEmpty {
-            drive.phase = held?.modeActual == "rw" ? .writable(mountPoint: mp) : .driverReadOnly(mountPoint: mp, .hibernated)
+            drive.phase = held?.modeActual == "rw" ? .writable(mountPoint: mp) : .driverReadOnly(mountPoint: mp, nil)
             put(drive)
             log(.info, facts.displayName, "Found already mounted at \(mp).")
             return
@@ -290,8 +305,9 @@ final class Coordinator: ObservableObject {
             if let s = after.facts.serial { store.update { $0.held.remove(s) } }
         case .driverReadOnly(_, let b):
             after.facts.nativeMountPoint = nil
-            log(.caution, d.facts.displayName, "Mounted read-only. \(b.sentence)")
-            notify("\(d.facts.displayName) is read-only", b.sentence)
+            let why = (b ?? .mountFailed).sentence
+            log(.caution, d.facts.displayName, "Mounted read-only. \(why)")
+            notify("\(d.facts.displayName) is read-only", why)
         case .readOnly(let b):
             let why = b ?? .mountFailed
             // The reason is shown from the phase. A failure line is added only
@@ -322,6 +338,7 @@ final class Coordinator: ObservableObject {
         }
         guard var now = drive(id), begin(id) else { return }
         now.phase = .unmounting
+        now.failure = nil
         now.startWork("Ejecting", limit: Self.ejectLimit)
         put(now)
         let r = await ops.eject(wholeDisk: d.facts.wholeDisk)
@@ -352,13 +369,12 @@ final class Coordinator: ObservableObject {
         }
     }
 
-    /// Mount the macOS read-only view of a drive that has nothing mounted.
-    func mountReadOnly(_ id: String) async {
+    /// Look again at a drive that could not be examined, and follow its rule if it can be now.
+    func lookAgain(_ id: String) async {
         guard let d = drive(id), !d.isBusy else { return }
-        if isDriverMounted(d) { await unmount(id); return }
-        guard d.facts.nativeMountPoint == nil else { return }
-        _ = await ops.nativeMount(id)
-        log(.info, d.facts.displayName, "Mounted read-only.")
+        mark(id) { $0.startWork("Reading the drive", limit: 30) }
+        await diskAppeared(d.facts, trigger: .appStart)
+        if !busy.contains(id) { mark(id) { $0.endWork() } }
     }
 
     private func isDriverMounted(_ d: Drive) -> Bool {
@@ -374,7 +390,7 @@ final class Coordinator: ObservableObject {
         guard var d = drive(id), isDriverMounted(d), let serial = d.facts.serial, begin(id) else { return false }
         let before = d.phase
         d.phase = .unmounting
-        d.startWork("Unmounting", limit: TimeInterval(wait + 40))
+        d.startWork(restoreNative && !force ? "Making read-only" : "Unmounting", limit: TimeInterval(wait + 40))
         d.failure = nil
         put(d)
 
@@ -391,8 +407,14 @@ final class Coordinator: ObservableObject {
             after.phase = .readOnly(hold ? .heldByOwner : nil)
             after.sessionOpen = r.sessionOpen ?? false
             after.freeBytes = nil
-            if restoreNative, await ops.nativeMount(id) { after.facts.nativeMountPoint = "/Volumes/\(after.facts.label)" }
-            if !quiet { log(.good, after.facts.displayName, force ? "Force-unmounted." : "Unmounted cleanly.") }
+            if !quiet { log(.good, after.facts.displayName, force ? "Force-unmounted." : restoreNative ? "Closed for writing." : "Unmounted cleanly.") }
+            if restoreNative {
+                if await ops.nativeMount(id) { after.facts.nativeMountPoint = "/Volumes/\(after.facts.label)" } else {
+                    after.failure = "It is closed for writing, but macOS could not mount it read-only. Unplug it and plug it in again to read it."
+                    log(.caution, after.facts.displayName, after.failure ?? "")
+                }
+            }
+            guard drive(id) != nil else { return true }   // unplugged meanwhile
             put(after)
             return true
         case HelperCode.busy:
@@ -411,7 +433,7 @@ final class Coordinator: ObservableObject {
             return false
         default:
             after.phase = before
-            after.failure = r.code == HelperCode.notInstalled ? Blocker.setupMissing.sentence : "Could not unmount. \(r.message)"
+            after.failure = r.code == HelperCode.notInstalled ? Blocker.setupMissing.sentence : "\(restoreNative && !force ? "It could not be made read-only." : "Could not unmount.") \(r.message)"
             log(.bad, after.facts.displayName, after.failure ?? "")
             put(after)
             return false
@@ -574,7 +596,7 @@ final class Coordinator: ObservableObject {
             _ = s
         }
         if open {
-            mark(d.id) { $0.phase = .readOnly(.driverStopped); $0.sessionOpen = true; $0.failure = nil; $0.freeBytes = nil; $0.unresponsive = false }
+            mark(d.id) { $0.phase = .readOnly(.driverStopped); $0.sessionOpen = true; $0.failure = nil; $0.freeBytes = nil }
             log(.bad, d.facts.displayName, "The driver stopped while the drive was open for writing.")
             notify("\(d.facts.displayName): the driver stopped", "Check the drive before writing to it again.")
         } else {
@@ -583,16 +605,15 @@ final class Coordinator: ObservableObject {
             mark(d.id) { $0.phase = .readOnly(.heldByOwner); $0.freeBytes = nil }
             log(.info, d.facts.displayName, "Unmounted from outside the app.")
         }
-        _ = await ops.nativeMount(d.id)
+        if await ops.nativeMount(d.id) { mark(d.id) { $0.facts.nativeMountPoint = "/Volumes/\(d.facts.label)" } }
     }
 
     private func refreshFree(_ id: String) async {
         guard let d = drive(id), let mp = d.mountPoint else { return }
-        let free = await LocalProbe.freeBytes(at: mp)
-        mark(id) {
-            if case .writable = $0.phase { $0.unresponsive = free == nil } else { $0.unresponsive = false }
-            $0.freeBytes = free
-        }
+        var r = await LocalProbe.free(at: mp)
+        // A disk that was asleep can outlast one look, so only a second silence counts.
+        if r == .late, !d.unresponsive { r = await LocalProbe.free(at: mp, timeout: 10) }
+        mark(id) { if $0.mountPoint == mp { $0.took(r) } }
     }
 
     // ── Rules, switches, checks ─────────────────────────────────────────────
@@ -602,6 +623,17 @@ final class Coordinator: ObservableObject {
         for d in drives where d.facts.serial == serial { mark(d.id) { $0.rule = rule } }
         publishKnown()
     }
+
+    /// Choose a rule by serial number. A drive that is attached acts on it now,
+    /// as from its own card; one that is away keeps it for its next connection.
+    func choose(_ rule: Rule, serial: String) async {
+        let here = attached(serial).map(\.id)
+        if here.isEmpty { setRule(rule, serial: serial) }
+        for id in here { await answer(id, rule: rule) }
+    }
+
+    /// The drives in the list with this serial number: one, or two when one is a clone.
+    func attached(_ serial: String) -> [Drive] { drives.filter { $0.facts.serial == serial } }
 
     /// Choose a rule for an attached drive and act on it straight away.
     func answer(_ id: String, rule: Rule) async {
@@ -615,12 +647,15 @@ final class Coordinator: ObservableObject {
             // Never hide a drive that is still open for writing.
             if isDriverMounted(d) { await unmount(id) }
             if let now = drive(id), !isDriverMounted(now) { remove(id) }
-        case .ask: break
+        case .ask:
+            // Open for writing it stays open; otherwise the question is there at once.
+            if case .readOnly(let b) = d.phase, b == nil || b == .paused || b == .heldByOwner { mark(id) { $0.phase = .readOnly(.awaitingAnswer) } }
         }
     }
 
     func forget(serial: String) {
         store.update { $0.rules[serial] = nil; $0.labels[serial] = nil; $0.held.remove(serial) }
+        for d in attached(serial) { mark(d.id) { $0.rule = store.rule(for: serial) } }
         publishKnown()
     }
 
@@ -647,20 +682,9 @@ final class Coordinator: ObservableObject {
         mark(id) { $0.startWork("Checking the drive", limit: Self.checkLimit); $0.checkResult = nil }
         let r = await mounter.call(["check", id, serial], timeout: Self.checkLimit)
         end(id)
-        var lines: [String] = []
-        switch r.code {
-        case HelperCode.ok, HelperCode.checkFoundProblems:
-            lines.append(r.dirty == true ? "Windows has flagged this drive as needing a check." : "Windows has not flagged this drive.")
-            if r.hibernated == true { lines.append("Windows is hibernated on this drive.") }
-            lines.append(r.quickCheck == "ok" ? "The quick structure check found no problems." : "The quick structure check found problems. \(r.message)")
-            lines.append("This is a quick look, not a full check. Only chkdsk on Windows examines every file.")
-        case HelperCode.alreadyHeld:
-            lines.append("Unmount the drive before checking it.")
-        default:
-            lines.append(r.code == HelperCode.notInstalled ? Blocker.setupMissing.sentence : "The drive could not be checked. \(r.message)")
-        }
-        mark(id) { $0.endWork(); $0.checkResult = lines }
-        log(r.ok && r.dirty != true ? .info : .caution, d.facts.displayName, "Quick check: \(lines.dropLast().joined(separator: " "))")
+        let found = CheckResult(r)
+        mark(id) { $0.endWork(); $0.checkResult = found }
+        log(found.clean ? .info : .caution, d.facts.displayName, "Quick check: \(found.lines.joined(separator: " "))")
     }
 
     func dismissFailure(_ id: String) { mark(id) { $0.failure = nil; $0.checkResult = nil } }

@@ -28,12 +28,25 @@ for fixture in healthy empty setup-missing driver-unproven self-test-failed chec
   done
 done
 for page in mounting known general look about; do
-  for size in sm lg; do
+  for size in xs sm lg xl; do
     "$BIN" --snapshot "$OUT/settings-$page-$size-dark.png" --fixture two-drives --view "settings-$page" --size "$size" >/dev/null
     "$BIN" --snapshot "$OUT/settings-$page-$size-light.png" --fixture two-drives --view "settings-$page" --size "$size" --light >/dev/null
     count=$((count + 2))
   done
 done
+# The smallest and the largest text, where words run out of room first.
+for fixture in two-drives two-troubled not-responding paused-writable new-drive empty; do
+  for size in xs xl; do
+    for view in menu drives hover; do
+      "$BIN" --snapshot "$OUT/$fixture-$view-$size-dark.png" --fixture "$fixture" --view "$view" --size "$size" >/dev/null
+      "$BIN" --snapshot "$OUT/$fixture-$view-$size-light.png" --fixture "$fixture" --view "$view" --size "$size" --light >/dev/null
+      count=$((count + 2))
+    done
+  done
+done
+"$BIN" --snapshot "$OUT/paused-writable-mounting-dark.png" --fixture paused-writable --view settings-mounting >/dev/null
+"$BIN" --snapshot "$OUT/paused-writable-mounting-light.png" --fixture paused-writable --view settings-mounting --light >/dev/null
+count=$((count + 2))
 "$BIN" --snapshot "$OUT/quit-notice-dark.png" --fixture healthy --view quit >/dev/null
 "$BIN" --snapshot "$OUT/quit-notice-light.png" --fixture healthy --view quit --light >/dev/null
 count=$((count + 2))

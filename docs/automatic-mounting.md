@@ -25,8 +25,8 @@ To remove it all: `ntfsutil uninstall-helper` and `ntfsutil app uninstall`.
 
 ## What you see
 
-**The menu bar icon** has six states: no drive, read-only, writable, working,
-needs you, paused. Clicking it lists each NTFS drive with its state, the reason
+**The menu bar icon** has seven states: no drive, read-only, writable, working,
+needs attention, safe to unplug, paused. Clicking it lists each NTFS drive with its state, the reason
 when it is not writable, and the actions that apply.
 
 **The manager window** has three tabs. *Drives* shows every drive with all its
@@ -43,13 +43,13 @@ Each drive is remembered by its NTFS serial number and has one rule.
 
 | Rule | When the drive is plugged in |
 |---|---|
-| Ask each time | Left read-only, and you are asked once. This is the rule for a drive never seen before, so nothing new is written to until you say so. |
+| Ask once | Left read-only until you choose. Your choice is remembered. This is the rule for a drive never seen before, so nothing new is written to until you say so. |
 | Read and write | Mounted for writing, if every check passes. |
 | Read only | Left on the macOS read-only mount. No third-party driver runs. |
 | Ignore this drive | Not shown and not touched. Bring it back from Settings > Known drives. |
 
-"Pause" in the menu stops all automatic mounting until you resume. Drives already
-mounted are left alone, and a click still works.
+Switching Auto-mount off stops all automatic mounting for writing until you switch
+it on. Drives already mounted are left alone, and a click still works.
 
 ## What has to be true before a drive is written to
 
@@ -94,12 +94,13 @@ run `chkdsk` on Windows.
 | A drive and a sector-for-sector clone of it | Only one of the pair can be open for writing at a time. |
 | Unmount or eject with files open | Refused, naming the apps holding them. Force unmount is a separate, confirmed action. |
 | Eject | Unmounts, waits for the driver to finish, ejects, then says it is safe to unplug. |
-| You unmount by hand | It stays unmounted until plugged in again, even if the app restarts. |
+| You choose Make read-only | It is closed for writing until plugged in again, even if the app restarts. |
 | Pulled without ejecting | Recorded. Read-only next time until you decide. |
 | The Mac sleeps | Writable drives are unmounted first and mounted again on wake. A drive with files open stays mounted, is flushed, and is flagged. |
 | Shutdown, restart, logout, quit | Writable drives are unmounted first. |
 | The app crashes | It is restarted, and finds existing mounts as they are. |
 | Mounted or unmounted from a terminal | The app notices and shows it. It does not undo it. |
+| The free space cannot be read | "Free space unavailable". The drive is called not responding only after it has been silent twice, 15 seconds in all. |
 | The driver or FUSE-T is updated | Writing is off until the self-test is run again, which is one click in Setup. |
 
 ## What this does not do

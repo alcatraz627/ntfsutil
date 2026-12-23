@@ -23,12 +23,13 @@ extension Drive {
         case .mounting: return ("Mounting", .caution, nil)
         case .unmounting: return ("Unmounting", .caution, nil)
         case .safeToUnplug: return (DriveState.safe, .good, "checkmark.circle.fill")
-        case .driverReadOnly: return ("Read-only", .caution, nil)
+        case .driverReadOnly(_, let b): return ("Read-only", b == nil ? .quiet : .caution, nil)
         case .readOnly(let b):
+            if b == .heldByOwner, facts.nativeMountPoint == nil { return ("Not mounted", .quiet, nil) }
             guard let b else { return ("Read-only", .quiet, nil) }
             switch b {
             case .heldByOwner, .paused: return ("Read-only", .quiet, nil)
-            case .awaitingAnswer: return ("New drive", .caution, "questionmark.circle.fill")
+            case .awaitingAnswer: return ("Choose a rule", .caution, "questionmark.circle.fill")
             case .unclosedSession, .driverStopped, .mountFailed, .unreadable: return ("Read-only", .bad, nil)
             default: return ("Read-only", .caution, nil)
             }
@@ -44,6 +45,13 @@ extension Drive {
         switch phase { case .mounting, .unmounting: return true; default: return isBusy }
     }
 
+    /// The worst thing true of the drive, which is what the header and the
+    /// lights show. An action that failed counts until it is dismissed.
+    var health: Tone { failure != nil ? .bad : inMotion ? .caution : chip.tone }
+
+    /// The drive's name where there is little room, or "1 drive" for a long one.
+    var shortName: String { facts.displayName.count > 20 ? "1 drive" : facts.displayName }
+
     /// What the state chip means, in words, for its tooltip.
     var chipHelp: String {
         if queued { return "Waiting for the drive before it to finish" }
@@ -54,7 +62,7 @@ extension Drive {
         case .mounting: return "Mounting the drive for writing"
         case .unmounting: return "Unmounting the drive"
         case .safeToUnplug: return "Unmounted and ejected, safe to unplug"
-        case .driverReadOnly(_, let b): return b.short
+        case .driverReadOnly(_, let b): return b?.short ?? "Mounted read-only"
         case .readOnly(let b): return b?.short ?? "Read-only, as you chose for this drive"
         }
     }
@@ -63,7 +71,7 @@ extension Drive {
     var capacity: String {
         let total = sizeText(facts.sizeBytes)
         if let free = freeBytes { return "\(sizeText(free)) free of \(total)" }
-        return total
+        return freeUnknown ? "\(total), free space unavailable" : total
     }
 
     /// Whether a click can try a write mount now, and under what name.
@@ -133,6 +141,27 @@ struct FailureLine: View {
     }
 }
 
+/// What a quick check found, under the drive it was run on.
+struct CheckLines: View {
+    let result: CheckResult
+    let dismiss: () -> Void
+    var body: some View {
+        HStack(alignment: .firstTextBaseline, spacing: sc(6)) {
+            Image(systemName: result.clean ? "stethoscope" : "exclamationmark.triangle.fill").font(.kitIcon(10.5))
+                .foregroundStyle(result.clean ? Tone.quiet.color : Tone.caution.color)
+            VStack(alignment: .leading, spacing: sc(2)) {
+                ForEach(result.lines, id: \.self) { Text($0).font(PT.caption).fixedSize(horizontal: false, vertical: true) }
+                if let n = result.note { Text(n).font(PT.caption).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true) }
+            }
+            Spacer(minLength: 4)
+            Button(action: dismiss) { Image(systemName: "xmark").font(.kitIcon(9, weight: .semibold)) }
+                .buttonStyle(.borderless).tip("Dismiss").accessibilityLabel("Dismiss")
+        }
+        .padding(sc(8))
+        .background(RoundedRectangle(cornerRadius: sc(6)).fill(Color.primary.opacity(0.05)))
+    }
+}
+
 // ── Actions ─────────────────────────────────────────────────────────────────
 
 /// Every action offered for one drive, in the order of how often it is wanted.
@@ -145,38 +174,43 @@ struct DriveActions: View {
 
     var body: some View {
         let id = drive.id
+        let asks = drive.blocker == .awaitingAnswer, again = drive.blocker == .unreadable, offer = drive.mountOffer
+        // Eject is the main action unless the drive has something of its own to ask for.
+        let ejectLeads = !asks && !again && !drive.offersQuickCheck && offer == nil
         Flow(spacing: sc(6)) {
-            if case .readOnly(.awaitingAnswer) = drive.phase {
-                KitButton(title: "Always mount for writing", symbol: "pencil", help: "Mount now and on every plug-in") { run { await co.answer(id, rule: .readWrite) } }
-                KitButton(title: "Keep read-only", symbol: "lock", help: "Leave this drive read-only every time") { run { await co.answer(id, rule: .readOnly) } }
+            if asks {
+                KitButton(title: "Always mount for writing", symbol: "pencil", help: "Mount now and on every plug-in", shade: true) { run { await co.answer(id, rule: .readWrite) } }
+                KitButton(title: "Keep read-only", symbol: "lock", help: "Leave this drive read-only every time", shade: true) { run { await co.answer(id, rule: .readOnly) } }
                 if !compact {
-                    KitButton(title: "Ignore this drive", symbol: "eye.slash", help: "Hide this drive, reversible in Setup") { run { await co.answer(id, rule: .ignore) } }
+                    KitButton(title: "Ignore this drive", symbol: "eye.slash", help: "Hide this drive, reversible in Settings") { run { await co.answer(id, rule: .ignore) } }
                 }
-            } else {
-                if drive.isWritable {
-                    KitButton(title: "Eject", symbol: "eject", help: "Unmount, eject, and say when it is safe to unplug") { run { await co.eject(id) } }
-                    KitButton(title: "Unmount", symbol: "lock", help: "Go read-only until the next plug-in") { run { await co.unmount(id) } }
-                } else if let offer = drive.mountOffer {
-                    KitButton(title: offer.title, symbol: offer.risky ? "exclamationmark.triangle" : "pencil", role: offer.risky ? .bad : .quiet,
-                              help: offer.risky ? "Write to a drive whose last session never closed" : "Allow writes to this drive") {
-                        if offer.risky { confirmRisk = true } else { run { await co.mountForWriting(id) } }
-                    }
-                }
-                if drive.offersQuickCheck {
-                    KitButton(title: "Quick check", symbol: "stethoscope", help: "Read-only look, not a full check") { run { await co.quickCheck(id) } }
-                }
-                if !drive.isWritable, drive.phase != .safeToUnplug, drive.phase != .unmounting, drive.phase != .mounting {
-                    KitButton(title: "Eject", symbol: "eject", help: "Eject so it is safe to unplug") { run { await co.eject(id) } }
-                }
-                if drive.mountPoint != nil {
-                    KitButton(title: "Show in Finder", symbol: "folder", help: "Open the drive's folder") { co.reveal(id) }
-                }
-                // Offered only once an ordinary unmount has failed or the drive
-                // has stopped answering, never as a first choice.
-                if !compact, drive.isDriverMounted, drive.failure != nil || drive.unresponsive {
-                    KitButton(title: "Force unmount", symbol: "bolt.trianglebadge.exclamationmark", role: .bad,
-                              help: "Unmount now and lose unsaved changes") { confirmForce = true }
-                }
+            }
+            if let offer, !offer.risky {
+                KitButton(title: offer.title, symbol: "pencil", help: "Allow writes to this drive", shade: true) { run { await co.mountForWriting(id) } }
+            }
+            if drive.offersQuickCheck {
+                KitButton(title: "Quick check", symbol: "stethoscope", help: "Read-only look, not a full check", shade: true) { run { await co.quickCheck(id) } }
+            }
+            if again {
+                KitButton(title: "Try again", symbol: "arrow.clockwise", help: "Read the drive again", shade: true) { run { await co.lookAgain(id) } }
+            }
+            if drive.phase != .safeToUnplug, drive.phase != .unmounting, drive.phase != .mounting {
+                KitButton(title: "Eject", symbol: "eject", help: "Unmount, eject, and say when it is safe to unplug", shade: ejectLeads) { run { await co.eject(id) } }
+            }
+            if drive.isWritable {
+                KitButton(title: "Make read-only", symbol: "lock", help: "Stop writing until the next plug-in") { run { await co.unmount(id) } }
+            }
+            if drive.mountPoint != nil {
+                KitButton(title: compact ? "Finder" : "Show in Finder", symbol: "folder", help: "Open the drive's folder") { co.reveal(id) }
+            }
+            if let offer, offer.risky {
+                KitButton(title: offer.title, symbol: "exclamationmark.triangle", role: .bad, help: "Write to a drive whose last session never closed") { confirmRisk = true }
+            }
+            // Offered only once an ordinary unmount has failed or the drive
+            // has stopped answering, never as a first choice.
+            if drive.isDriverMounted, drive.failure != nil || drive.unresponsive {
+                KitButton(title: "Force unmount", symbol: "bolt.trianglebadge.exclamationmark", role: .bad,
+                          help: "Unmount now and lose unsaved changes") { confirmForce = true }
             }
         }
         .environment(\.disabledReason, "Waiting for the current action to finish")
@@ -191,7 +225,8 @@ struct DriveActions: View {
             Button("Force unmount", role: .destructive) { run { await co.unmount(id, force: true) } }
             Button("Cancel", role: .cancel) {}
         } message: {
-            Text("Files on it are still open. Anything those apps have not saved to the drive yet is lost.")
+            Text(drive.unresponsive ? "The drive is not responding. Anything not saved to it yet is lost."
+                 : "Files on it may still be open. Anything those apps have not saved to the drive yet is lost.")
         }
     }
 
@@ -209,15 +244,18 @@ struct StatusLine: View {
         let (text, tone, spinning) = summary
         HStack(spacing: sc(5)) {
             if spinning { Spinner() } else { Circle().fill(tone.color).frame(width: si(6), height: si(6)) }
-            Text(text).font(PT.caption).foregroundStyle(.secondary).lineLimit(1).fixedSize()
+            Text(text).font(PT.caption).foregroundStyle(tone == .bad ? .primary : .secondary).lineLimit(2).fixedSize(horizontal: false, vertical: true)
         }
     }
 
     var summary: (String, Tone, Bool) {
         // No summary word until the helper has answered: it decides what the rest means.
         if !co.setupChecked { return ("Checking the helper", .quiet, true) }
+        // The worst thing true of any drive is said before anything else.
+        if co.overall == .fault { return (trouble, .bad, false) }
         if co.helperLate { return ("The helper did not answer", .caution, false) }
-        let n = co.drives.count
+        // An ejected drive is still plugged in, but it is neither writable nor read-only.
+        let n = co.drives.filter { $0.phase != .safeToUnplug }.count
         let w = co.writableCount
         let drives = n == 1 ? "1 drive" : "\(n) drives"
         let moving = co.drives.filter(\.inMotion)
@@ -227,15 +265,25 @@ struct StatusLine: View {
         }
         if !co.arrivingNames.isEmpty { return ("Reading a drive", .caution, true) }
         switch co.overall {
+        case .fault, .working: return (trouble, .caution, false)
         case .attention:
-            let bad = co.drives.contains { $0.chip.tone == .bad }
-            return (co.setup.ready ? "\(drives), one needs you" : "\(drives), setup not finished", bad ? .bad : .caution, false)
-        case .working: return ("Working on a drive", .caution, true)
-        case .paused: return (n == 0 ? "Auto-mount paused" : "\(drives), auto-mount paused", .quiet, false)
-        case .none: return (co.setup.ready ? "No drive connected" : "Setup not finished", co.setup.ready ? .quiet : .caution, false)
-        case .writable: return (w == n ? "\(drives), writable" : "\(drives), \(w) writable", .good, false)
-        case .readOnly: return (co.setup.ready ? "\(drives), read-only" : "\(drives), read-only until setup", .caution, false)
+            let setup = co.setup.blocker != nil && troubled.allSatisfy { $0.blocker == co.setup.blocker }
+            return (setup ? "\(drives), setup not finished" : trouble, .caution, false)
+        case .paused: return (n == 0 ? "Auto-mount off" : "\(drives), auto-mount off", .quiet, false)
+        case .none: return (co.setup.ready ? "No NTFS drive connected" : "Setup not finished", co.setup.ready ? .quiet : .caution, false)
+        case .safe: return (co.drives.count == 1 ? DriveState.safe : "\(co.drives.count) drives safe to unplug", .good, false)
+        case .writable: return ((w == n ? "\(drives), writable" : "\(drives), \(w) writable") + (co.paused ? ", auto-mount off" : ""), .good, false)
+        case .readOnly: return ("\(drives), read-only", .quiet, false)
         }
+    }
+
+    private var troubled: [Drive] { co.drives.filter { $0.health == .bad || ($0.health == .caution && !$0.inMotion) } }
+
+    /// Which drive needs the owner, or how many do. One that has stopped answering is said first.
+    private var trouble: String {
+        let silent = troubled.filter(\.unresponsive), all = silent.isEmpty ? troubled : silent
+        let who = all.count == 1 ? all[0].shortName : "\(all.count) drives"
+        return silent.isEmpty ? "\(who) \(all.count == 1 ? "needs" : "need") attention" : "\(who) not responding"
     }
 }
 
@@ -340,14 +388,15 @@ extension View {
 struct MenuPanel: View {
     @ObservedObject var co: Coordinator
     var openManager: (ManagerTab) -> Void = { _ in }
-    var openSettings: () -> Void = {}
+    /// Settings, on the page named or else on the one that was open last.
+    var openSettings: (String?) -> Void = { _ in }
     var quit: () -> Void = {}
     /// What the pointer is over says its phrase here, because a panel like this
     /// never shows a tooltip.
     @State private var hint: String
 
     init(co: Coordinator, openManager: @escaping (ManagerTab) -> Void = { _ in },
-         openSettings: @escaping () -> Void = {}, quit: @escaping () -> Void = {}, hint: String = "") {
+         openSettings: @escaping (String?) -> Void = { _ in }, quit: @escaping () -> Void = {}, hint: String = "") {
         self.co = co
         self.openManager = openManager
         self.openSettings = openSettings
@@ -372,16 +421,7 @@ struct MenuPanel: View {
                     NoticeCard(symbol: "wrench.and.screwdriver.fill", text: b.sentence, tone: .caution) { openManager(.setup) }
                         .tip("Open Setup")
                 }
-                if co.drives.isEmpty && co.arriving.isEmpty {
-                    HStack(spacing: sc(10)) {
-                        Image(systemName: "cable.connector").font(.kitIcon(16)).foregroundStyle(.tertiary)
-                        VStack(alignment: .leading, spacing: sc(2)) {
-                            Text("No NTFS drive connected").font(PT.strong)
-                            Text("Plug one in and it shows up here.").font(PT.caption).foregroundStyle(.secondary)
-                        }
-                    }
-                    .panelCard()
-                }
+                if co.drives.isEmpty && co.arriving.isEmpty { awayCard }
             }
             ForEach(co.arrivingNames, id: \.id) { ArrivingCard(name: $0.name) }
             ForEach(co.drives) { d in driveCard(d) }
@@ -394,12 +434,45 @@ struct MenuPanel: View {
         .animation(Motion.slow, value: co.drives.map(\.id))
     }
 
+    /// With no drive in, the ones this Mac knows and what each will do when it is back.
+    @ViewBuilder private var awayCard: some View {
+        let known = co.awayDrives
+        if known.isEmpty {
+            HStack(spacing: sc(10)) {
+                Image(systemName: "cable.connector").font(.kitIcon(16)).foregroundStyle(.tertiary)
+                Text("Plug one in and it shows up here.").font(PT.label).foregroundStyle(.secondary)
+            }
+            .panelCard()
+        } else {
+            Button { openSettings("known") } label: {
+                VStack(alignment: .leading, spacing: sc(5)) {
+                    HStack {
+                        Text("On next connection").font(PT.section).foregroundStyle(.secondary)
+                        Spacer(minLength: 4)
+                        Image(systemName: "chevron.right").font(.kitIcon(9, weight: .semibold)).foregroundStyle(.tertiary)
+                    }
+                    ForEach(known.prefix(4), id: \.serial) { k in
+                        HStack(spacing: sc(8)) {
+                            Image(systemName: k.rule.symbol).font(.kitIcon(11)).foregroundStyle(.secondary).frame(width: si(16))
+                            Text(k.label).font(PT.label).lineLimit(1)
+                            Spacer(minLength: 8)
+                            Text(k.rule.title).font(PT.caption).foregroundStyle(.secondary)
+                        }
+                    }
+                    if known.count > 4 { Text("\(known.count - 4) more").font(PT.caption).foregroundStyle(.secondary) }
+                }
+                .panelCard().contentShape(Rectangle())
+            }
+            .buttonStyle(.plain).tip("Open the rules for known drives")
+        }
+    }
+
     /// The panel's tooltip line. With nothing under the pointer it says when the
     /// drives were last read, so the line is never empty.
     private var hintLine: some View {
         Text(hint.isEmpty ? restingHint : hint)
             .font(PT.caption)
-            .foregroundStyle(hint.isEmpty ? .tertiary : .secondary)
+            .foregroundStyle(hint.isEmpty ? .secondary : .primary)
             .lineLimit(1).truncationMode(.tail)
             .frame(maxWidth: .infinity, alignment: .leading)
             .padding(.horizontal, sc(2))
@@ -420,14 +493,14 @@ struct MenuPanel: View {
                 Text("NTFSUtil").font(PT.title)
                 StatusLine(co: co)
             }
+            .layoutPriority(1)
             Spacer()
             VStack(alignment: .trailing, spacing: sc(1)) {
                 Toggle("Auto-mount", isOn: Binding(get: { !co.paused }, set: { on in Task { await co.setPaused(!on) } }))
                     .toggleStyle(.switch).controlSize(.mini).labelsHidden()
-                Text("Auto-mount").font(.kit(9)).foregroundStyle(.tertiary)
+                Text("Auto-mount").font(PT.caption).foregroundStyle(.secondary).fixedSize()
             }
-            .tip(co.paused ? "Auto-mount is off: drives stay read-only until you choose"
-                 : "Auto-mount is on: drives follow their rule when plugged in")
+            .tip(co.paused ? "Off: no automatic mounts for writing" : "On: drives follow their rule when plugged in")
         }
     }
 
@@ -435,8 +508,8 @@ struct MenuPanel: View {
         VStack(alignment: .leading, spacing: sc(6)) {
             HStack(alignment: .center, spacing: sc(8)) {
                 Image(systemName: d.isWritable ? "externaldrive.fill" : "externaldrive")
-                    .font(.kitIcon(13)).foregroundStyle(d.isWritable ? Tone.good.color : .secondary).frame(width: si(20))
-                    .tip(d.isWritable ? "Open for writing" : "Read-only")
+                    .font(.kitIcon(13)).foregroundStyle(d.chip.tone.color).frame(width: si(20))
+                    .tip(d.chipHelp)
                 VStack(alignment: .leading, spacing: sc(1)) {
                     Text(d.facts.displayName).font(PT.strong).lineLimit(1).tip(d.facts.displayName)
                     Text(d.capacity).font(PT.caption).foregroundStyle(.secondary)
@@ -451,6 +524,7 @@ struct MenuPanel: View {
             }
             if d.unresponsive { ReasonLines(blocker: .notResponding, tone: .bad) }
             if let f = d.failure { FailureLine(text: f) { co.dismissFailure(d.id) } }
+            if let r = d.checkResult { CheckLines(result: r) { co.dismissFailure(d.id) } }
             DriveActions(co: co, drive: d, compact: true)
         }
         .panelCard()
@@ -458,13 +532,13 @@ struct MenuPanel: View {
 
     private var footer: some View {
         HStack(spacing: sc(4)) {
-            KitButton(title: "Manager", symbol: "macwindow", help: "Open the manager window") { openManager(.drives) }
+            KitButton(title: "Manager", symbol: "macwindow", help: "Open the manager window", shade: true) { openManager(.drives) }
             if co.drives.count > 1 {
                 KitButton(title: "Eject all", symbol: "eject", help: "Unmount and eject every NTFS drive") { Task { await co.ejectAll() } }
             }
             Spacer()
             IconButton(symbol: "list.bullet.rectangle", label: "Activity", help: "Open the activity log") { openManager(.activity) }
-            IconButton(symbol: "gearshape", label: "Settings", help: "Open Settings and rules", action: openSettings)
+            IconButton(symbol: "gearshape", label: "Settings", help: "Open Settings and rules") { openSettings(nil) }
             IconButton(symbol: "power", label: "Quit", help: "Quit NTFSUtil") { quit() }
         }
     }
@@ -624,7 +698,12 @@ struct ManagerView: View {
                         SetupBanner(text: b.sentence, note: "Until then, drives are mounted read-only.") { state.tab = .setup }
                     }
                 }
-                if co.paused { StateChip(text: "Automatic mounting paused", tone: .quiet, symbol: "pause.circle") }
+                if co.paused {
+                    HStack(spacing: sc(8)) {
+                        StateChip(text: "Automatic mounting paused", tone: .quiet, symbol: "pause.circle")
+                        KitButton(title: "Resume", symbol: "play", help: "Mount drives by their rule again", shade: true) { Task { await co.setPaused(false) } }
+                    }
+                }
                 switch state.tab {
                 case .activity: ActivityTab(co: co)
                 case .setup: SetupTab(co: co, installCommand: installCommand, loginItemInstalled: loginItemInstalled)
@@ -638,7 +717,7 @@ struct ManagerView: View {
 
     private var map: some View {
         let full = co.drives.compactMap { d in d.freeBytes.map { 1 - Double($0) / Double(max(d.facts.sizeBytes, 1)) } }.max()
-        return BlockMap(full: full, working: co.overall == .working)
+        return BlockMap(full: full, working: co.drives.contains(where: \.inMotion))
     }
 }
 
@@ -654,7 +733,7 @@ struct SetupBanner: View {
                 Text(note).font(PT.caption).foregroundStyle(.secondary)
             }
             Spacer(minLength: 8)
-            KitButton(title: "Open Setup", symbol: "arrow.right.circle", help: "Go to the Setup tab", action: open)
+            KitButton(title: "Open Setup", symbol: "arrow.right.circle", help: "Go to the Setup tab", shade: true, action: open)
         }
         .padding(sc(10))
         .background(RoundedRectangle(cornerRadius: PT.radius).fill(Tone.caution.color.opacity(0.12)))
@@ -697,8 +776,8 @@ struct NoDrives: View {
             .onHover { near = $0 }
             .animation(Motion.move, value: near)
             VStack(spacing: sc(3)) {
-                Text("No NTFS drive is connected").font(PT.title)
-                Text("Plug one in and it appears here. Drives in other formats are left to macOS.")
+                Text("Plug in an NTFS drive").font(PT.title)
+                Text("It appears here. Drives in other formats are left to macOS.")
                     .font(PT.label).foregroundStyle(.secondary).multilineTextAlignment(.center).fixedSize(horizontal: false, vertical: true)
             }
             if !known.isEmpty {
@@ -707,7 +786,7 @@ struct NoDrives: View {
                     Flow(spacing: sc(6)) {
                         ForEach(known.prefix(8), id: \.serial) { k in
                             HStack(spacing: sc(5)) {
-                                Image(systemName: k.rule == .readWrite ? "pencil.circle" : k.rule == .ignore ? "eye.slash" : k.rule == .ask ? "questionmark.circle" : "lock.circle")
+                                Image(systemName: k.rule.symbol)
                                     .font(.kitIcon(11)).foregroundStyle(.blue)
                                 Text(k.label).font(PT.label)
                                 if over == k.serial { Text(k.rule.title).font(PT.caption).foregroundStyle(.secondary).transition(.opacity) }
@@ -808,7 +887,7 @@ struct DriveCard: View {
         VStack(alignment: .leading, spacing: sc(9)) {
             HStack(alignment: .firstTextBaseline, spacing: sc(8)) {
                 Image(systemName: drive.isWritable ? "externaldrive.fill" : "externaldrive").font(.kitIcon(14))
-                    .foregroundStyle(.secondary)
+                    .foregroundStyle(drive.chip.tone.color)
                 Text(drive.facts.displayName).font(PT.title).fixedSize(horizontal: false, vertical: true)
                 Spacer(minLength: 8)
                 StateBadge(drive: drive)
@@ -825,7 +904,7 @@ struct DriveCard: View {
                 GridRow {
                     Text("Your rule").font(PT.caption).foregroundStyle(.secondary)
                     // Choosing a rule for a drive that is attached acts on it now:
-                    // "Read only" on a writable drive unmounts it straight away.
+                    // "Read only" on a writable drive closes it for writing straight away.
                     RulePicker(rule: drive.rule, help: ruleHelp) { r in Task { await co.answer(drive.id, rule: r) } }
                         .disabled(drive.facts.serial == nil || drive.inMotion)
                 }
@@ -842,15 +921,7 @@ struct DriveCard: View {
                 Text(n).font(PT.caption).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
             }
             if let f = drive.failure { FailureLine(text: f) { co.dismissFailure(drive.id) } }
-            if let lines = drive.checkResult {
-                VStack(alignment: .leading, spacing: sc(3)) {
-                    Text("Quick check").font(PT.section).foregroundStyle(.secondary)
-                    ForEach(lines, id: \.self) { Text($0).font(PT.caption).fixedSize(horizontal: false, vertical: true) }
-                }
-                .padding(sc(8))
-                .frame(maxWidth: .infinity, alignment: .leading)
-                .background(RoundedRectangle(cornerRadius: sc(6)).fill(Color.primary.opacity(0.05)))
-            }
+            if let r = drive.checkResult { CheckLines(result: r) { co.dismissFailure(drive.id) } }
             DriveActions(co: co, drive: drive)
         }
         .padding(sc(12))
@@ -871,6 +942,12 @@ struct DriveCard: View {
             Text(value).font(mono ? PT.mono : PT.label).textSelection(.enabled).fixedSize(horizontal: false, vertical: true)
                 .tip(help)
         }
+    }
+}
+
+extension Rule {
+    var symbol: String {
+        switch self { case .ask: return "questionmark.circle"; case .readWrite: return "pencil.circle"; case .readOnly: return "lock.circle"; case .ignore: return "eye.slash" }
     }
 }
 
@@ -902,46 +979,137 @@ extension Activity.Kind {
     }
 }
 
-struct ActivityTab: View {
-    @ObservedObject var co: Coordinator
+/// Which events the log shows.
+enum ActivityFilter: String, CaseIterable {
+    case all = "All", warnings = "Warnings", errors = "Errors"
+    func shows(_ a: Activity) -> Bool {
+        switch self { case .all: return true; case .warnings: return a.kind == .caution; case .errors: return a.kind == .bad }
+    }
+    var symbol: String { switch self { case .all: return "list.bullet"; case .warnings: return "exclamationmark.circle"; case .errors: return "exclamationmark.triangle" } }
+}
+
+extension Activity {
     private static let stamp: DateFormatter = {
         let f = DateFormatter(); f.dateFormat = "d MMM HH:mm:ss"; return f
     }()
+    var when: String { Self.stamp.string(from: at) }
+    /// The whole event on one line, for the clipboard.
+    var line: String { "\(when)\t\(drive)\t\(text)" }
+}
+
+private func copyText(_ text: String) {
+    NSPasteboard.general.clearContents()
+    NSPasteboard.general.setString(text, forType: .string)
+}
+
+struct ActivityTab: View {
+    @ObservedObject var co: Coordinator
+    @State private var filter = ActivityFilter.all
+    /// Only this drive's events, or every drive's.
+    @State private var only: String?
 
     var body: some View {
         if co.activity.isEmpty {
             Text("Nothing has happened yet. Every mount, unmount and refusal is listed here with its reason.")
                 .font(PT.label).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true).padding(.vertical, sc(24))
         } else {
-            HStack {
-                Text("Newest first. The last \(Store.activityLimit) events are kept.").font(PT.caption).foregroundStyle(.secondary)
-                Spacer()
-                KitButton(title: "Copy all", symbol: "doc.on.doc", help: "Copy the whole log") {
-                    let text = co.activity.map { "\(Self.stamp.string(from: $0.at))\t\($0.drive)\t\($0.text)" }.joined(separator: "\n")
-                    NSPasteboard.general.clearContents()
-                    NSPasteboard.general.setString(text, forType: .string)
+            let mine = co.activity.filter { only == nil || $0.drive == only }
+            let shown = mine.filter(filter.shows)
+            HStack(spacing: sc(4)) {
+                ForEach(ActivityFilter.allCases, id: \.self) { f in
+                    KitButton(title: "\(f.rawValue)  \(mine.filter(f.shows).count)", symbol: f.symbol, shade: f == filter) { filter = f }
+                        .accessibilityAddTraits(f == filter ? .isSelected : [])
                 }
+                Menu {
+                    Button("All drives") { only = nil }
+                    ForEach(Set(co.activity.map(\.drive)).sorted(), id: \.self) { d in Button(d) { only = d } }
+                } label: {
+                    Text("\(only ?? "All drives")  \(Image(systemName: "chevron.up.chevron.down"))").font(PT.label)
+                }
+                .menuStyle(.borderlessButton).menuIndicator(.hidden).fixedSize().padding(.leading, sc(6))
+                .tip("Show one drive's events")
+                Spacer(minLength: 0)
+                KitButton(title: shown.count == co.activity.count ? "Copy all" : "Copy shown", symbol: "doc.on.doc", help: "Copy the events listed here") {
+                    copyText(shown.map(\.line).joined(separator: "\n"))
+                }
+                .environment(\.disabledReason, "Nothing to copy").disabled(shown.isEmpty)
             }
-            VStack(alignment: .leading, spacing: 0) {
-                ForEach(Array(co.activity.enumerated()), id: \.element.id) { i, a in
-                    if i > 0 { Hairline() }
-                    HStack(alignment: .firstTextBaseline, spacing: sc(10)) {
-                        Circle().fill(tone(a.kind).color).frame(width: si(7), height: si(7))
-                            .tip(a.kind.words).accessibilityLabel(a.kind.words)
-                        Text(Self.stamp.string(from: a.at)).font(PT.mono).foregroundStyle(.secondary).frame(width: sw(104), alignment: .leading)
-                        Text(a.drive).font(PT.strong).frame(width: sw(96), alignment: .leading).fixedSize(horizontal: false, vertical: true)
-                        Text(a.text).font(PT.label).textSelection(.enabled).fixedSize(horizontal: false, vertical: true)
-                        Spacer(minLength: 0)
-                    }
-                    .padding(.horizontal, sc(10)).padding(.vertical, PT.rowV)
+            if shown.isEmpty {
+                Text(filter == .errors ? "No errors" : filter == .warnings ? "No warnings" : "No events")
+                    .font(PT.label).foregroundStyle(.secondary).padding(.vertical, sc(16))
+            }
+            LazyVStack(alignment: .leading, spacing: 0) {
+                ForEach(shown) { a in
+                    if a.id != shown.first?.id { Hairline() }
+                    ActivityRow(event: a)
                 }
             }
             .background(RoundedRectangle(cornerRadius: PT.radius).fill(Color.primary.opacity(0.045)))
+            Text("Newest first. The last \(Store.activityLimit) events are kept.").font(PT.caption).foregroundStyle(.secondary)
         }
     }
+}
 
-    private func tone(_ k: Activity.Kind) -> Tone {
-        switch k { case .good: return .good; case .caution: return .caution; case .bad: return .bad; case .info: return .quiet }
+/// One event. A failure has a red symbol and heavier words, so it is found by
+/// eye. The copy button is there while the pointer is on the row.
+private struct ActivityRow: View {
+    let event: Activity
+    @State private var over = false
+    @State private var copied = false
+
+    var body: some View {
+        HStack(alignment: .firstTextBaseline, spacing: sc(10)) {
+            mark.frame(width: si(13)).tip(event.kind.words).accessibilityLabel(event.kind.words)
+            Text(event.when).font(PT.mono).foregroundStyle(.secondary).frame(width: sw(104), alignment: .leading)
+            Text(event.drive).font(PT.strong).frame(width: sw(88), alignment: .leading).fixedSize(horizontal: false, vertical: true)
+            Text(event.text).font(event.kind == .bad ? PT.strong : PT.label).textSelection(.enabled).fixedSize(horizontal: false, vertical: true)
+            Spacer(minLength: 0)
+        }
+        .padding(.leading, sc(10)).padding(.trailing, sc(34)).padding(.vertical, PT.rowV)
+        .background(Color.primary.opacity(over ? 0.04 : 0))
+        .overlay(alignment: .topTrailing) {
+            IconButton(symbol: copied ? "checkmark" : "doc.on.doc", label: "Copy this event", help: copied ? "Copied" : "Copy this event") {
+                copyText(event.line)
+                copied = true
+            }
+            .opacity(over ? 1 : 0).padding(.top, sc(3)).padding(.trailing, sc(6))
+        }
+        .onHover { over = $0; if !$0 { copied = false } }
+    }
+
+    @ViewBuilder private var mark: some View {
+        switch event.kind {
+        case .bad: Image(systemName: "exclamationmark.triangle.fill").font(.kitIcon(11)).foregroundStyle(Tone.bad.color)
+        case .caution: Image(systemName: "exclamationmark.circle.fill").font(.kitIcon(11)).foregroundStyle(Tone.caution.color)
+        case .good, .info: Circle().fill(event.kind == .good ? Tone.good.color : Tone.quiet.color).frame(width: si(7), height: si(7))
+        }
+    }
+}
+
+/// Hands a command to Terminal, where it is shown and waits for Return. Nothing
+/// runs until the owner presses it, and sudo asks for the password there.
+enum TerminalCommand {
+    static func script(_ command: String) -> String {
+        """
+        #!/bin/zsh
+        cat <<'NTFSUTIL_COMMAND'
+        NTFSUtil setup. The command:
+
+          \(command)
+
+        NTFSUTIL_COMMAND
+        read -r "?Press Return to run it, or close this window. " || exit 1
+        \(command)
+
+        """
+    }
+
+    static func open(_ command: String) {
+        let file = FileManager.default.temporaryDirectory.appendingPathComponent("ntfsutil-setup.command")
+        guard let terminal = NSWorkspace.shared.urlForApplication(withBundleIdentifier: "com.apple.Terminal"),
+              (try? script(command).write(to: file, atomically: true, encoding: .utf8)) != nil,
+              (try? FileManager.default.setAttributes([.posixPermissions: 0o700], ofItemAtPath: file.path)) != nil else { return }
+        NSWorkspace.shared.open([file], withApplicationAt: terminal, configuration: NSWorkspace.OpenConfiguration())
     }
 }
 
@@ -950,14 +1118,14 @@ struct SetupTab: View {
     let installCommand: String
     let loginItemInstalled: Bool
     @State private var copied = false
+    private static let helperAbout = "Mounts and checks drives and tests the driver, with administrator access."
 
     var body: some View {
         Card(title: "This Mac", symbol: "desktopcomputer") {
             if co.setupChecked {
-                row("Helper", helperValue, helperTone,
-                    "The one part that runs as root. It mounts and unmounts external NTFS drives and nothing else.")
+                row("Helper", helperValue, helperTone, Self.helperAbout)
             } else {
-                pendingRow("Helper", "The one part that runs as root. It mounts and unmounts external NTFS drives and nothing else.")
+                pendingRow("Helper", Self.helperAbout)
             }
             if co.helperLate {
                 HStack(spacing: sc(8)) {
@@ -970,13 +1138,15 @@ struct SetupTab: View {
             } else if co.setupChecked && (!co.setup.helperInstalled || !co.setup.versionMatches) {
                 VStack(alignment: .leading, spacing: sc(6)) {
                     Text("Run this once in Terminal. It asks for your password one time.").font(PT.caption).foregroundStyle(.secondary)
-                    HStack(spacing: sc(8)) {
-                        Text(installCommand).font(PT.mono).textSelection(.enabled).fixedSize(horizontal: false, vertical: true)
-                            .padding(sc(8)).frame(maxWidth: .infinity, alignment: .leading)
-                            .background(RoundedRectangle(cornerRadius: sc(6)).fill(Color.primary.opacity(0.07)))
+                    Text(installCommand).font(PT.mono).textSelection(.enabled).fixedSize(horizontal: false, vertical: true)
+                        .padding(sc(8)).frame(maxWidth: .infinity, alignment: .leading)
+                        .background(RoundedRectangle(cornerRadius: sc(6)).fill(Color.primary.opacity(0.07)))
+                    HStack(spacing: sc(6)) {
+                        KitButton(title: "Open in Terminal", symbol: "terminal", help: "The command waits there for Return", shade: true) {
+                            TerminalCommand.open(installCommand)
+                        }
                         KitButton(title: copied ? "Copied" : "Copy", symbol: copied ? "checkmark" : "doc.on.doc", help: "Copy the command") {
-                            NSPasteboard.general.clearContents()
-                            NSPasteboard.general.setString(installCommand, forType: .string)
+                            copyText(installCommand)
                             copied = true
                         }
                         checkAgain
@@ -1006,7 +1176,7 @@ struct SetupTab: View {
                     } else {
                         StateChip(text: co.setup.driverProven ? "Passed \(co.setupDetail.provenAt ?? "")" : "Not passed",
                                   tone: !co.setup.helperInstalled ? .quiet : (co.setup.driverProven ? .good : .caution))
-                        KitButton(title: "Run self-test", symbol: "checkmark.seal", help: "Test the driver on a temporary file") { Task { await co.runSelfTest() } }
+                        KitButton(title: "Run self-test", symbol: "checkmark.seal", help: "Test the driver on a temporary file", shade: true) { Task { await co.runSelfTest() } }
                             .environment(\.disabledReason, co.helperLate ? "The helper has not answered yet" : "Install the helper first")
                             .disabled(!co.setup.helperInstalled)
                     }

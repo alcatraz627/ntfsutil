@@ -143,6 +143,22 @@ expect disk90s1 phase=absent
 expect-file state/sessions/placeholder no
 EOF
 
+scenario "a rule chosen in Settings acts on a drive that is in" one_disk <<'EOF'
+rule disk90s1 rw
+plug disk90s1
+choose disk90s1 ro
+expect disk90s1 phase=readonly driver=no rule=readOnly native=yes
+choose disk90s1 ask
+expect disk90s1 phase=readonly blocker=awaitingAnswer driver=no rule=ask
+choose disk90s1 rw
+expect disk90s1 phase=writable rule=readWrite
+eject disk90s1
+unplug disk90s1
+choose disk90s1 ro
+plug disk90s1
+expect disk90s1 phase=readonly blocker=none driver=no
+EOF
+
 scenario "after the driver dies, no empty folder is left behind" one_disk <<'EOF'
 rule disk90s1 rw
 plug disk90s1
@@ -365,6 +381,22 @@ tick
 expect disk90s1 phase=readonly blocker=heldByOwner driver=no held=yes
 tick
 expect disk90s1 phase=readonly blocker=heldByOwner driver=no
+EOF
+
+scenario "mounted read-only from a terminal: no reason is made up" one_disk <<'EOF'
+rule disk90s1 ro
+plug disk90s1
+cli-mount disk90s1 ro
+tick
+expect disk90s1 phase=driver-ro blocker=none driver=yes
+EOF
+
+scenario "made read-only, but macOS cannot mount it again: that is said" one_disk <<'EOF'
+rule disk90s1 rw
+plug disk90s1
+native-fails disk90s1
+unmount disk90s1
+expect disk90s1 phase=readonly native=no driver=no failure=yes
 EOF
 
 scenario "two drives are handled separately" two_disks <<'EOF'

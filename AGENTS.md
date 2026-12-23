@@ -34,7 +34,9 @@ app/build/NTFSUtil.app/Contents/MacOS/NTFSUtil --probe-engine     # the decision
 app/build/NTFSUtil.app/Contents/MacOS/NTFSUtil --snapshot out.png --fixture <name> --view menu|hover|drives|activity|setup|settings-<page> [--light]
 ```
 
-`--list-fixtures` lists every state a snapshot can draw. To stop the installed
+`--list-fixtures` lists every state a snapshot can draw, and `--help` every flag.
+`--rehearse <dir> "steps" --view menu` uses the panel out of sight. `question` prints
+what a confirmation says and `answer Cancel` presses its button. To stop the installed
 app before `live-app.sh`, run
 `launchctl bootout gui/$(id -u)/io.github.alcatraz627.ntfsutil`
 

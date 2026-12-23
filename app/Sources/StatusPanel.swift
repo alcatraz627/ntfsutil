@@ -31,17 +31,19 @@ extension View {
 final class StatusController: NSObject {
     private let co: Coordinator
     private let openManager: (ManagerTab) -> Void
-    private let openSettings: () -> Void
+    private let openSettings: (String?) -> Void
     private let statusItem = NSStatusBar.system.statusItem(withLength: NSStatusItem.variableLength)
     private let menuPanel = HangingPanel(interactive: true)
     private let hoverPanel = HangingPanel(interactive: false)
     private lazy var outside = OutsideClick(icon: statusItem) { [weak self] in
-        MainActor.assumeIsolated { self?.closeMenu() }
+        // A question asked from the panel is a window of its own, and closing the
+        // panel under it would lose the answer.
+        MainActor.assumeIsolated { if self?.menuPanel.attachedSheet == nil { self?.closeMenu() } }
     }
     private var hoverWork: DispatchWorkItem?
     private var watching: Set<AnyCancellable> = []
 
-    init(co: Coordinator, openSettings: @escaping () -> Void, openManager: @escaping (ManagerTab) -> Void) {
+    init(co: Coordinator, openSettings: @escaping (String?) -> Void, openManager: @escaping (ManagerTab) -> Void) {
         self.co = co
         self.openManager = openManager
         self.openSettings = openSettings
@@ -69,15 +71,16 @@ final class StatusController: NSObject {
     // ── The icon ────────────────────────────────────────────────────────────
 
     private func refreshIcon() {
-        let (symbol, words): (String, String)
+        let symbol: String
         switch co.overall {
-        case .none: (symbol, words) = ("externaldrive", "NTFSUtil: no NTFS drive connected")
-        case .readOnly: (symbol, words) = ("externaldrive", "NTFSUtil: connected read-only")
-        case .writable: (symbol, words) = ("externaldrive.fill", "NTFSUtil: a drive is open for writing")
-        case .working: (symbol, words) = ("arrow.triangle.2.circlepath", "NTFSUtil: working")
-        case .attention: (symbol, words) = ("externaldrive.badge.exclamationmark", "NTFSUtil: a drive needs you")
-        case .paused: (symbol, words) = ("pause.circle", "NTFSUtil: automatic mounting paused")
+        case .none, .readOnly: symbol = "externaldrive"
+        case .writable: symbol = "externaldrive.fill"
+        case .working: symbol = "arrow.triangle.2.circlepath"
+        case .attention, .fault: symbol = "externaldrive.badge.exclamationmark"
+        case .safe: symbol = "externaldrive.badge.checkmark"
+        case .paused: symbol = "pause.circle"
         }
+        let words = "NTFSUtil: \(StatusLine(co: co).summary.0)"
         let image = NSImage(systemSymbolName: symbol, accessibilityDescription: words)
             ?? NSImage(systemSymbolName: "externaldrive", accessibilityDescription: words)
         image?.isTemplate = true
@@ -133,7 +136,7 @@ final class StatusController: NSObject {
         let view = ScaledRoot {
             MenuPanel(co: self.co,
                       openManager: { [weak self] tab in self?.closeMenu(); self?.openManager(tab) },
-                      openSettings: { [weak self] in self?.closeMenu(); self?.openSettings() },
+                      openSettings: { [weak self] page in self?.closeMenu(); self?.openSettings(page) },
                       quit: { NSApp.terminate(nil) })
                 .panelSurface()
                 .background(SettingsKit.FirstFocus().frame(width: 0, height: 0).accessibilityHidden(true))

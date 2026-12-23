@@ -69,6 +69,20 @@
  ],
  "breaks": [
   {
+   "name": "a drive that stopped answering is never under a green line",
+   "file": "app/Sources/Engine.swift",
+   "find": "if drives.contains(where: { $0.health == .bad }) { return .fault }",
+   "replace": "",
+   "suite": "engine"
+  },
+  {
+   "name": "a drive mounted read-only elsewhere is not blamed on Windows",
+   "file": "app/Sources/Coordinator.swift",
+   "find": ".driverReadOnly(mountPoint: mp, nil)",
+   "replace": ".driverReadOnly(mountPoint: mp, .hibernated)",
+   "suite": "scenarios"
+  },
+  {
    "name": "a click does not override a write that was cut off",
    "file": "app/Sources/Engine.swift",
    "find": "if s.sessionOpen && !acceptRisk {",

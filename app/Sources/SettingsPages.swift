@@ -34,8 +34,8 @@ enum AppFacts {
                  .init("Helper", "lock.shield", "/Library/PrivilegedHelperTools/ntfsutil")])
 }
 
-/// The app's mark, with a light for each connected drive: green when it can be
-/// written to, amber when it is read-only.
+/// The app's mark, with a light for each connected drive in the colour of its
+/// state: green, amber when it needs a look, red for a fault, white when calm.
 struct LiveMark: View {
     @ObservedObject var co: Coordinator
     var body: some View {
@@ -49,13 +49,17 @@ struct LiveMark: View {
                 .overlay(alignment: .bottom) {
                     HStack(spacing: s * 0.06) {
                         ForEach(co.drives.prefix(4)) { d in
-                            Circle().fill(d.isWritable ? Color.green : .orange).frame(width: s * 0.1, height: s * 0.1)
+                            Circle().fill(Self.light(d)).frame(width: s * 0.1, height: s * 0.1)
                         }
                     }
                     .padding(.bottom, s * 0.1)
                 }
         }
         .accessibilityHidden(true)
+    }
+
+    static func light(_ d: Drive) -> Color {
+        switch d.health { case .good: return .green; case .caution: return .orange; case .bad: return .red; case .quiet: return .white.opacity(0.7) }
     }
 }
 
@@ -95,15 +99,22 @@ private struct SettingLine<C: View>: View {
 
 struct MountingPage: View {
     @ObservedObject var co: Coordinator
+
+    /// What the switch does. It never closes a drive that is already open for writing.
+    static func about(paused: Bool, writable n: Int) -> String {
+        guard paused else { return "Off stops automatic mounts for writing. Open drives stay open." }
+        return "No automatic mounts for writing." + (n == 0 ? "" : " \(n) \(n == 1 ? "drive" : "drives") still writable.")
+    }
+
     var body: some View {
         PageBody { PlugPreview(paused: co.paused, rule: co.defaultRule, setup: co.setupChecked ? co.setup : .ready) } content: {
             Card(title: "Automatic mounting", symbol: "bolt.horizontal") {
-                SettingLine(id: "auto", name: "Mount drives automatically", detail: "When off, every drive is left read-only until you choose otherwise.", symbol: "bolt.horizontal") {
+                SettingLine(id: "auto", name: "Mount drives automatically", detail: Self.about(paused: co.paused, writable: co.writableCount), symbol: "bolt.horizontal") {
                     Toggle("Mount drives automatically", isOn: Binding(get: { !co.paused }, set: { on in Task { await co.setPaused(!on) } }))
                         .labelsHidden().toggleStyle(.switch).controlSize(.small)
                 }
                 Hairline()
-                SettingLine(id: "new", name: "A drive never seen before", detail: "\"Ask each time\" leaves it read-only until you answer once.", symbol: "questionmark.circle") {
+                SettingLine(id: "new", name: "A drive never seen before", detail: "\"Ask once\" keeps it read-only until you choose. Your choice is remembered.", symbol: "questionmark.circle") {
                     RulePicker(rule: co.defaultRule, help: "Rule for drives not seen before") { co.setDefaultRule($0) }
                 }
             }
@@ -122,7 +133,7 @@ struct PlugPreview: View {
         case .mountForWriting: return ("pencil.circle.fill", "Read and write", .good)
         case .leaveAlone: return ("eye.slash", "Left alone", .quiet)
         case .readOnly(.paused): return ("pause.circle", "Read-only", .caution)
-        case .readOnly(.awaitingAnswer): return ("lock.circle", "Read-only until you answer", .caution)
+        case .readOnly(.awaitingAnswer): return ("lock.circle", "Read-only until you choose", .caution)
         case .readOnly(let b): return ("lock.circle", b?.short ?? "Read-only", .caution)
         }
     }
@@ -155,6 +166,7 @@ struct PlugPreview: View {
 
 struct KnownDrivesPage: View {
     @ObservedObject var co: Coordinator
+    @State private var forgetting: (serial: String, label: String, rule: Rule)?
     var body: some View {
         PageBody { EmptyView() } content: {
             Card(title: "Rules", symbol: "externaldrive.badge.checkmark") {
@@ -165,20 +177,32 @@ struct KnownDrivesPage: View {
                 }
                 ForEach(Array(co.knownDrives.enumerated()), id: \.element.serial) { i, k in
                     if i > 0 { Hairline() }
-                    HStack(alignment: .firstTextBaseline) {
+                    let here = co.attached(k.serial)
+                    HStack(spacing: sc(12)) {
                         VStack(alignment: .leading, spacing: sc(2)) {
                             Text(k.label).font(PT.label)
                             Text("Serial \(k.serial)").font(PT.mono).foregroundStyle(.secondary)
                         }
                         Spacer(minLength: 8)
-                        RulePicker(rule: k.rule) { co.setRule($0, serial: k.serial) }
-                        Button { co.forget(serial: k.serial) } label: { Image(systemName: "trash").font(.kitIcon(11)) }
-                            .buttonStyle(.borderless).tip("Forget this drive and its rule").accessibilityLabel("Forget this drive")
+                        // A drive that is in acts on a new rule now, so its state is beside it.
+                        if let d = here.first { StateBadge(drive: d) } else { Text("On next connection").font(PT.caption).foregroundStyle(.secondary) }
+                        RulePicker(rule: k.rule, help: here.isEmpty ? "What to do when it is next plugged in" : "Takes effect now") { r in
+                            Task { await co.choose(r, serial: k.serial) }
+                        }
+                        .disabled(here.contains(where: \.inMotion))
+                        IconButton(symbol: "trash", label: "Forget \(k.label)", help: "Forget this drive and its rule") { forgetting = k }
                     }
                     .padding(.horizontal, PT.rowH).padding(.vertical, PT.rowV)
                 }
             }
             .setting("rules")
+        }
+        .confirmationDialog("Forget \(forgetting?.label ?? "this drive")?", isPresented: Binding(get: { forgetting != nil }, set: { if !$0 { forgetting = nil } }),
+                            titleVisibility: .visible, presenting: forgetting) { k in
+            Button("Forget", role: .destructive) { co.forget(serial: k.serial) }
+            Button("Cancel", role: .cancel) {}
+        } message: { k in
+            Text("Its rule now: \(k.rule.title). When it is next plugged in it gets the rule for a new drive: \(co.defaultRule.title).")
         }
     }
 }
@@ -201,15 +225,26 @@ struct LookPage: View {
     @ObservedObject var co: Coordinator
     @Binding var look: SettingsKit.Look
     @Binding var size: SettingsKit.Size
+    @Environment(\.colorScheme) private var scheme
+    /// A drive with a warning and its actions, made up, so there is something to judge.
+    private static let example = Fixtures.make("hibernated")
+    private var words: String {
+        let dark = scheme == .dark ? "Dark" : "Light"
+        return "Example, \(look == .system ? "System (\(dark))" : look.title), \(size.title) text"
+    }
     var body: some View {
-        PageBody {
-            // The real hover card, so a change shows on what it changes.
-            HoverSummary(co: co).panelSurface().padding(sc(14)).frame(maxWidth: .infinity).modifier(SettingsKit.Surface())
-        } content: {
+        PageBody { EmptyView() } content: {
             Card(title: "Look", symbol: "paintbrush") {
                 SettingLine(id: "theme", name: "Theme", detail: "System follows the Mac.", symbol: "circle.lefthalf.filled") { SettingsKit.LookPicker($look) }
                 Hairline()
                 SettingLine(id: "size", name: "Text size", detail: "The panel, the hover card and this window.", symbol: "textformat.size") { SettingsKit.SizePicker($size) }
+            }
+            // The real panel, so a change shows on what it changes. It cannot be clicked.
+            if let example = Self.example {
+                Card(title: words, symbol: "eye") {
+                    MenuPanel(co: example).panelSurface().padding(sc(14)).frame(maxWidth: .infinity)
+                        .allowsHitTesting(false).accessibilityHidden(true)
+                }
             }
         }
     }

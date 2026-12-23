@@ -46,6 +46,8 @@ struct DriveState: Codable, Equatable {
         for i in drives.indices where drives[i].word == Self.safe {
             (later.drives[i].word, later.drives[i].why, later.drives[i].tone) = (Self.ejected, nil, 0)
         }
+        // The line over them all grows old the same way.
+        if later.drives.allSatisfy({ $0.word == Self.ejected }) { (later.word, later.tone) = (Self.ejected, 0) }
         return [(now, self), (now.addingTimeInterval(Self.safeFor), later)]
     }
 

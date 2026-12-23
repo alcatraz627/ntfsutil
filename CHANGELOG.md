@@ -2,6 +2,32 @@
 
 Newest first. Versions match `VERSION` and the GitHub release tags.
 
+## Unreleased
+
+### Fixed
+- The line at the top says the worst thing true of any drive, in its colour, and names the drive. A drive that has stopped answering, or an eject that was refused, no longer sits under a green "writable". The icon, the lights and the widget follow it.
+- An ejected drive counts as safe to unplug, not as read-only.
+- A drive whose free space cannot be read says so. It is called not responding only after two silences in a row.
+- A drive mounted read-only from a terminal is no longer blamed on Windows.
+- A drive that cannot be read is no longer asked a question whose answer could not be kept. It has Try again and Eject.
+- A rule chosen in Settings acts at once on a drive that is plugged in, as it does in Drives.
+- The button in a question asked from the panel works. The click used to close the panel first.
+- A quick check that fails keeps its reason in Activity.
+- Failing to go back to read-only is reported.
+- An unknown flag, and `--help`, print the flags and no longer start the app.
+
+### Changed
+- "Unmount" is now "Make read-only", which is what it does. Eject takes a drive out.
+- "Ask each time" is now "Ask once", which is what it did.
+- The result of a quick check, and Force unmount, are in the panel too.
+- A drive with no rule yet can be ejected without choosing one.
+- Forgetting a drive asks first and says which rule it gets next.
+- Auto-mount off says how many drives are still open for writing.
+- Activity shows warnings, errors or one drive alone, and copies a single event.
+- Setup opens its command in Terminal, ready for Return, and looks again when you come back.
+- With no drive in, the panel lists the drives this Mac knows and what each will do.
+- The example in Settings > Look is the panel itself.
+
 ## 1.6.1 (2026-12-23)
 
 ### Fixed
