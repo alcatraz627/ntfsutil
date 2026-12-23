@@ -2,6 +2,17 @@
 
 Newest first. Versions match `VERSION` and the GitHub release tags.
 
+## Unreleased
+
+### Fixed
+- The widget says "Safe to unplug" for 20 seconds and then "Ejected", with the time. The old word could stay after the drive came back.
+- Pausing, or a new reason under the same word, redraws the widget. A small volume shows its free space in MB.
+- A new default rule reaches connected and known drives at once.
+- The picture in Settings promises writing only when setup is done.
+- An ignored drive is not named when no drive is connected.
+- Pointing at the space blocks of a drive that reports no size no longer ends the app.
+- A copy from before 1.6 counts as running, so two cannot mount the same drive.
+
 ## 1.6.0 (2026-12-23)
 
 ### Added
