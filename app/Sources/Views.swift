@@ -391,7 +391,7 @@ struct MenuPanel: View {
         .padding(sc(12))
         .frame(width: sw(360))
         .environment(\.hintSink, $hint)
-        .animation(.easeOut(duration: 0.18), value: co.drives.map(\.id))
+        .animation(Motion.slow, value: co.drives.map(\.id))
     }
 
     /// The panel's tooltip line. With nothing under the pointer it says when the
@@ -403,7 +403,7 @@ struct MenuPanel: View {
             .lineLimit(1).truncationMode(.tail)
             .frame(maxWidth: .infinity, alignment: .leading)
             .padding(.horizontal, sc(2))
-            .animation(.easeOut(duration: 0.12), value: hint)
+            .animation(Motion.fast, value: hint)
     }
 
     private var restingHint: String {
@@ -595,7 +595,7 @@ struct ManagerView: View {
             content.id(state.place).transition(.opacity).finds(Self.search)
                 .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
         }
-        .animation(NSWorkspace.shared.accessibilityDisplayShouldReduceMotion ? nil : .easeOut(duration: 0.14), value: state.place)
+        .animation(Motion.fast, value: state.place)
         .ignoresSafeArea(.container, edges: .top)
         .environment(\.settingsKitScale, UIScale.text)
         .frame(minWidth: sw(660), minHeight: sc(460))
@@ -695,7 +695,7 @@ struct NoDrives: View {
             }
             .contentShape(Rectangle())
             .onHover { near = $0 }
-            .animation(NSWorkspace.shared.accessibilityDisplayShouldReduceMotion ? nil : .spring(response: 0.35, dampingFraction: 0.75), value: near)
+            .animation(Motion.move, value: near)
             VStack(spacing: sc(3)) {
                 Text("No NTFS drive is connected").font(PT.title)
                 Text("Plug one in and it appears here. Drives in other formats are left to macOS.")
@@ -718,7 +718,7 @@ struct NoDrives: View {
                             .tip("When plugged in: \(k.rule.title)")
                         }
                     }
-                    .animation(.easeOut(duration: 0.14), value: over)
+                    .animation(Motion.fast, value: over)
                 }
                 .padding(.top, sc(6))
             }
@@ -757,7 +757,7 @@ struct SpaceBlocks: View {
                         }
                     }
                 }
-                .animation(.easeOut(duration: 0.12), value: over)
+                .animation(Motion.fast, value: over)
                 .accessibilityHidden(true)
             }
             Text(over.map(said) ?? drive.capacity).font(PT.label).monospacedDigit().textSelection(.enabled)

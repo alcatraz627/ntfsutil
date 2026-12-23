@@ -25,8 +25,10 @@ public enum SettingsKit {
         public var name: String, line: String, version: String
         public var repo: URL
         public var places: [Place]
-        public init(name: String, line: String, version: String, repo: URL, places: [Place]) {
-            (self.name, self.line, self.version, self.repo, self.places) = (name, line, version, repo, places)
+        /// Said about the Mac at the foot of About, beside its chip and memory.
+        public var machine: [String]
+        public init(name: String, line: String, version: String, repo: URL, places: [Place], machine: [String] = []) {
+            (self.name, self.line, self.version, self.repo, self.places, self.machine) = (name, line, version, repo, places, machine)
         }
     }
 
@@ -120,7 +122,8 @@ public enum SettingsKit {
                 guard let (data, reply) = answer, (reply as? HTTPURLResponse)?.statusCode == 200,
                       let json = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
                       let tag = json["tag_name"] as? String else { state = .failed; return }
-                let page = (json["html_url"] as? String).flatMap(URL.init(string:)) ?? facts.repo
+                // A link in an answer from the network opens only on GitHub.
+                let page = (json["html_url"] as? String).flatMap(URL.init(string:)).flatMap { $0.scheme == "https" && $0.host == "github.com" ? $0 : nil } ?? facts.repo
                 state = SettingsKit.isNewer(tag, than: facts.version) ? .newer(tag, page) : .current
             }
         }
@@ -169,8 +172,9 @@ public enum SettingsKit {
 
     // MARK: Motion
 
-    static let fast = Animation.easeOut(duration: 0.12), slow = Animation.easeInOut(duration: 0.26)
-    static var still: Bool { NSWorkspace.shared.accessibilityDisplayShouldReduceMotion }
+    static var fast: Animation? { KitMotion.fast }
+    static var slow: Animation? { KitMotion.slow }
+    static var still: Bool { KitMotion.still }
 
     // MARK: The sidebar
 
@@ -288,10 +292,17 @@ public enum SettingsKit {
                 }
                 .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
                 .background(Color(nsColor: .windowBackgroundColor))
-                .animation(SettingsKit.still ? nil : SettingsKit.fast, value: chosen)
+                .animation(SettingsKit.fast, value: chosen)
             }
             .ignoresSafeArea(.container, edges: .top)
             .task(id: search.mark) { if let p = search.current?.page { chosen = p } }
+        }
+
+        /// The page beside this one, round to the other end.
+        private func turn(_ by: Int) {
+            guard let at = pages.firstIndex(where: { $0.id == chosen }) else { return }
+            search.clear()
+            chosen = pages[(at + by + pages.count) % pages.count].id
         }
 
         /// They work while the matches are in the place of the pages too.
@@ -300,6 +311,8 @@ public enum SettingsKit {
                 ForEach(Array(pages.prefix(9).enumerated()), id: \.element.id) { i, p in
                     Button("") { search.clear(); chosen = p.id }.keyboardShortcut(KeyEquivalent(Character("\(i + 1)")), modifiers: .command)
                 }
+                Button("") { turn(-1) }.keyboardShortcut("[", modifiers: .command)
+                Button("") { turn(1) }.keyboardShortcut("]", modifiers: .command)
                 SizeKeys(size: $size)
                 if !search.pages.isEmpty { SearchKeys(search: search) {} }
             }
@@ -395,7 +408,7 @@ public enum SettingsKit {
             .padding(2 * k)
             .background(RoundedRectangle(cornerRadius: 7 * k, style: .continuous).fill(Color.primary.opacity(0.06)))
             .fixedSize(horizontal: !wide, vertical: true)
-            .animation(SettingsKit.still ? nil : SettingsKit.slow, value: chosen)
+            .animation(SettingsKit.slow, value: chosen)
         }
         private func hover(_ one: ID, _ inside: Bool) {
             if inside { over = one } else if over == one { over = nil }
@@ -415,7 +428,8 @@ public enum SettingsKit {
     // MARK: The About page
 
     /// The last page of the sidebar: the live icon, the version, what the app
-    /// costs, links, what is new, and where its files are.
+    /// costs, links, what is new, and where its files are. The settings search
+    /// can land on "updates", "notes" and "places" here.
     public struct About<Icon: View, Back: View, Checker: View>: View {
         let facts: Facts, icon: Icon, back: Back, checker: Checker, notes: [Notes]
         @State private var open: Set<String>
@@ -436,8 +450,8 @@ public enum SettingsKit {
                     hero
                     figures
                     links
-                    if !notes.isEmpty { news }
-                    if facts.places.contains(where: \.exists) { places }
+                    if !notes.isEmpty { news.setting("notes") }
+                    if facts.places.contains(where: \.exists) { places.setting("places") }
                     machine
                 }
                 .padding(.horizontal, 20 * k).padding(.vertical, 12 * k)
@@ -453,7 +467,7 @@ public enum SettingsKit {
                     Text(facts.line).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
                     HStack(spacing: 8 * k) {
                         Text("Version \(facts.version)").font(.system(size: 12 * k, weight: .medium)).monospacedDigit()
-                        checker
+                        checker.setting("updates")
                     }
                     .padding(.top, 4 * k)
                 }
@@ -522,7 +536,7 @@ public enum SettingsKit {
                     if r.id != notes.prefix(5).last?.id { Divider() }
                 }
             }
-            .animation(SettingsKit.still ? nil : SettingsKit.slow, value: open)
+            .animation(SettingsKit.slow, value: open)
         }
 
         private func group(_ g: Notes.Group) -> some View {
@@ -574,7 +588,7 @@ public enum SettingsKit {
             let v = ProcessInfo.processInfo.operatingSystemVersion
             var chip = [CChar](repeating: 0, count: 128), n = 128
             sysctlbyname("machdep.cpu.brand_string", &chip, &n, nil, 0)
-            return Text([String(cString: chip), "\(ProcessInfo.processInfo.physicalMemory >> 30) GB", "macOS \(v.majorVersion).\(v.minorVersion)"]
+            return Text(([String(cString: chip)] + facts.machine + ["\(ProcessInfo.processInfo.physicalMemory >> 30) GB", "macOS \(v.majorVersion).\(v.minorVersion)"])
                 .filter { !$0.isEmpty }.joined(separator: "  \u{00B7}  "))
                 .font(.system(size: 11 * k)).foregroundStyle(.secondary).textSelection(.enabled).frame(maxWidth: .infinity)
         }

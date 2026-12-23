@@ -9,6 +9,9 @@
 import AppKit
 import SwiftUI
 
+/// How things move, shared with the owner's other apps.
+typealias Motion = KitMotion
+
 // ── Size ────────────────────────────────────────────────────────────────────
 
 /// How big everything is drawn, in five steps from the Small it was drawn at:
@@ -233,7 +236,7 @@ struct SkeletonBar: View {
             .opacity(dim ? 0.45 : 1)
             .onAppear {
                 guard !reduceMotion else { return }
-                withAnimation(.easeInOut(duration: 0.8).repeatForever(autoreverses: true)) { dim = true }
+                withAnimation(Motion.breathe) { dim = true }
             }
             .accessibilityHidden(true)
     }

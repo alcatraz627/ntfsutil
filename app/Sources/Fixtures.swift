@@ -43,6 +43,20 @@ enum Snapshot {
         return (try? png.write(to: URL(fileURLWithPath: out))) != nil
     }
 
+    static func rehearse(fixture: String, into dir: String, steps: String) -> Int32 {
+        NSApplication.shared.setActivationPolicy(.prohibited)
+        guard let co = Fixtures.make(fixture) else { print("unknown fixture \(fixture)"); return 1 }
+        // The real choices of page, look and size are put back afterwards.
+        let kept = ["settings.last", "settings.search", "ui.look", UIScale.key].map { ($0, UserDefaults.standard.object(forKey: $0)) }
+        defer { for (k, v) in kept { UserDefaults.standard.set(v, forKey: k) } }
+        let state = ManagerState()
+        let w = KitRehearsal.stage(ScaledRoot { ManagerView(co: co, state: state) }, NSSize(width: 700, height: 620))
+        let play = KitRehearsal(into: dir) { w }
+        play.state = { "at \(state.place), search \"\(ManagerView.search.query)\", on \(ManagerView.search.lit ?? "nothing"), \(UIScale.current.rawValue)" }
+        play.wait(1)
+        return play.run(steps)
+    }
+
     /// The manager at its natural height for the content, so nothing is cut off in a picture.
     private static func manager(_ co: Coordinator, _ state: ManagerState, height: CGFloat? = nil) -> some View {
         VStack(alignment: .leading, spacing: 0) {

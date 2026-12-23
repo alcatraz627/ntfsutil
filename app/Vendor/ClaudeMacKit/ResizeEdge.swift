@@ -37,6 +37,8 @@ public final class ResizeEdge: NSView {
     public var began: () -> Void = {}
     /// Runs once when a resize ends, for saving the new frame.
     public var ended: () -> Void = {}
+    /// A double click, for a window that can go back to a size of its own.
+    public var doubled: (() -> Void)?
 
     /// Where the pointer is on the screen. A press says where it was in the window, and the window moves under it.
     /// A rehearsal, whose presses move no pointer, says it here.
@@ -174,6 +176,7 @@ public final class ResizeEdge: NSView {
     public override func mouseDown(with e: NSEvent) {
         let p = part(e)
         guard let w = window, !p.isEmpty else { return super.mouseDown(with: e) }
+        if e.clickCount == 2, let doubled { doubled(); return }
         began()
         grab = (p, pointer(), w.frame)
         light(p)

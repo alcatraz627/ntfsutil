@@ -6,6 +6,7 @@
 //   --probe-engine                       the table of decision cases
 //   --sim <folder> <script>              a scripted scenario on image files
 //   --snapshot <out.png> --fixture <name> [--view menu|hover|drives|activity|setup|quit|settings-<page>] [--light] [--size sm|md|lg] [--hint <text>]
+//   --rehearse <folder> "steps" [--fixture <name>]   the window used by keys and clicks (KitRehearsal)
 //   --list-fixtures
 
 import AppKit
@@ -43,6 +44,11 @@ if let i = args.firstIndex(of: "--sim"), i + 2 < args.count {
 if args.contains("--list-fixtures") {
     print(Fixtures.names.joined(separator: "\n"))
     exit(0)
+}
+
+// Uses the real window by keys and clicks, out of sight, on made-up drives.
+if let i = args.firstIndex(of: "--rehearse"), i + 2 < args.count {
+    exit(MainActor.assumeIsolated { Snapshot.rehearse(fixture: argAfter("--fixture") ?? "two-drives", into: args[i + 1], steps: args[i + 2]) })
 }
 
 if let out = argAfter("--snapshot") {

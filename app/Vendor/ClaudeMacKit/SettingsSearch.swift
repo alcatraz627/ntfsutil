@@ -239,7 +239,7 @@ extension SettingsKit {
                         ScrollView(.horizontal, showsIndicators: false) {
                             HStack(spacing: 6 * k) { ForEach(Array(search.matches.enumerated()), id: \.offset) { i, m in chip(i, m).id(i) } }
                         }
-                        .task(id: search.mark) { withAnimation(still ? nil : fast) { proxy.scrollTo(search.at) } }
+                        .task(id: search.mark) { withAnimation(fast) { proxy.scrollTo(search.at) } }
                     }
                 } else {
                     Chips(all: pages, chosen: $chosen)
@@ -279,12 +279,13 @@ extension SettingsKit {
         return out
     }
 
-    /// Command F, and Command G both ways.
+    /// Command F or K, and Command G both ways.
     struct SearchKeys: View {
         let search: Search, open: () -> Void
         var body: some View {
             Group {
                 Button("") { open(); search.ask() }.keyboardShortcut("f", modifiers: .command)
+                Button("") { open(); search.ask() }.keyboardShortcut("k", modifiers: .command)
                 Button("") { search.step(1) }.keyboardShortcut("g", modifiers: .command)
                 Button("") { search.step(-1) }.keyboardShortcut("g", modifiers: [.command, .shift])
             }
@@ -304,7 +305,7 @@ extension SettingsKit {
                         // The page it is on may still be on its way in.
                         try? await Task.sleep(nanoseconds: 80_000_000)
                         guard !Task.isCancelled else { return }
-                        withAnimation(still ? nil : slow) { proxy.scrollTo(id, anchor: .center) }
+                        withAnimation(slow) { proxy.scrollTo(id, anchor: .center) }
                     }
             }
         }

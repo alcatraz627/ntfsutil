@@ -54,7 +54,7 @@ extension SettingsKit {
                 }
             }
             .padding(.horizontal, 20 * k).padding(.top, 34).padding(.bottom, 8 * k)   // clears the window buttons
-            .animation(SettingsKit.still ? nil : SettingsKit.slow, value: inSettings)
+            .animation(SettingsKit.slow, value: inSettings)
             .task(id: place) {
                 if settings.contains(where: { $0.id == place }) { UserDefaults.standard.set(place, forKey: "settings.last") } else { search?.clear() }
             }
@@ -162,7 +162,7 @@ extension SettingsKit {
             }
             .padding(3 * k)
             .background(RoundedRectangle(cornerRadius: 10 * k, style: .continuous).fill(Color.primary.opacity(0.05)))
-            .animation(SettingsKit.still ? nil : SettingsKit.slow, value: chosen)
+            .animation(SettingsKit.slow, value: chosen)
             .animation(SettingsKit.fast, value: over)
         }
     }

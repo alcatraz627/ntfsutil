@@ -10,6 +10,7 @@ Newest first. Versions match `VERSION` and the GitHub release tags.
 
 ### Changed
 - The app is signed with a certificate, so its permissions stay after an update.
+- With Reduce Motion on in macOS, nothing in the app slides or fades.
 
 ## 1.5.1 (2026-12-23)
 

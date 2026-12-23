@@ -129,7 +129,7 @@ private struct PlugPreview: View {
         }
         .padding(sc(14)).frame(maxWidth: .infinity)
         .modifier(SettingsKit.Surface())
-        .animation(.easeInOut(duration: 0.2), value: words)
+        .animation(Motion.slow, value: words)
         .accessibilityElement(children: .combine)
     }
     private var arrow: some View {
