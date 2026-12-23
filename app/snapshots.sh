@@ -27,7 +27,7 @@ for fixture in healthy empty setup-missing driver-unproven self-test-failed chec
     count=$((count + 2))
   done
 done
-for page in mounting drives general look about; do
+for page in mounting known general look about; do
   for size in sm lg; do
     "$BIN" --snapshot "$OUT/settings-$page-$size-dark.png" --fixture two-drives --view "settings-$page" --size "$size" >/dev/null
     "$BIN" --snapshot "$OUT/settings-$page-$size-light.png" --fixture two-drives --view "settings-$page" --size "$size" --light >/dev/null

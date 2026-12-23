@@ -27,7 +27,12 @@ enum Snapshot {
         case "activity": state.tab = .activity; content = AnyView(manager(co, state))
         case "setup": state.tab = .setup; content = AnyView(manager(co, state))
         case _ where view.hasPrefix("settings-"):
-            state.place = String(view.dropFirst(9)); content = AnyView(manager(co, state, height: sw(640)))
+            let page = String(view.dropFirst(9))
+            guard page == "about" || ManagerView.settings.contains(where: { $0.id == page }) else {
+                print("unknown settings page \(page)")
+                return false
+            }
+            state.place = page; content = AnyView(manager(co, state, height: sw(640)))
         default: state.tab = .drives; content = AnyView(manager(co, state))
         }
         let host = NSHostingView(rootView: content.background(Color(nsColor: .windowBackgroundColor)))
@@ -46,15 +51,22 @@ enum Snapshot {
     static func rehearse(fixture: String, into dir: String, steps: String) -> Int32 {
         NSApplication.shared.setActivationPolicy(.prohibited)
         guard let co = Fixtures.make(fixture) else { print("unknown fixture \(fixture)"); return 1 }
-        // The real choices of page, look and size are put back afterwards.
-        let kept = ["settings.last", "settings.search", "ui.look", UIScale.key].map { ($0, UserDefaults.standard.object(forKey: $0)) }
-        defer { for (k, v) in kept { UserDefaults.standard.set(v, forKey: k) } }
-        let state = ManagerState()
-        let w = KitRehearsal.stage(ScaledRoot { ManagerView(co: co, state: state) }, NSSize(width: 700, height: 620))
-        let play = KitRehearsal(into: dir) { w }
-        play.state = { "at \(state.place), search \"\(ManagerView.search.query)\", on \(ManagerView.search.lit ?? "nothing"), \(UIScale.current.rawValue)" }
-        play.wait(1)
-        return play.run(steps)
+        return puttingBack {
+            let state = ManagerState()
+            let w = KitRehearsal.stage(ScaledRoot { ManagerView(co: co, state: state) }, NSSize(width: 700, height: 620))
+            let play = KitRehearsal(into: dir) { w }
+            play.state = { "at \(state.place), search \"\(ManagerView.search.query)\", on \(ManagerView.search.lit ?? "nothing"), \(UIScale.current.rawValue)" }
+            play.wait(1)
+            return play.run(steps)
+        }
+    }
+
+    /// Runs `work`, then puts back every choice the window can change: the page,
+    /// the search, the look, the size and the Dock switch.
+    static func puttingBack<T>(in d: UserDefaults = .standard, _ work: () -> T) -> T {
+        let kept = ["settings.last", "settings.search", "ui.look", UIScale.key, DockPresence.switcherKey].map { ($0, d.object(forKey: $0)) }
+        defer { for (k, v) in kept { d.set(v, forKey: k) } }
+        return work()
     }
 
     /// The manager at its natural height for the content, so nothing is cut off in a picture.
@@ -253,5 +265,10 @@ func probeScreens() -> [String] {
     }
     SingleInstance.release()
     check("one copy: with neither lock taken it starts", AppDelegate.isOnlyCopy(in: dir, id: "ntfsutil-probe"), true)
+
+    let name = dir.lastPathComponent, d = UserDefaults(suiteName: name)!
+    Snapshot.puttingBack(in: d) { d.set(true, forKey: DockPresence.switcherKey) }
+    check("a rehearsal leaves the Dock switch as it was", d.object(forKey: DockPresence.switcherKey) == nil, true)
+    d.removePersistentDomain(forName: name)
     return lines
 }
