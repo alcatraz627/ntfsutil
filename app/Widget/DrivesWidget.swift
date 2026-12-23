@@ -10,10 +10,12 @@ let app = "io.github.alcatraz627.ntfsutil"
 
 struct DrivesEntry: TimelineEntry {
     let date: Date
+    /// When the app's file was read. Later than that nothing here is certain.
+    var read: Date?
     var state: DriveState?
     var cost: AppCost?
     static func now() -> DrivesEntry {
-        DrivesEntry(date: Date(), state: WidgetFiles.state("ntfsutil", as: DriveState.self, while: app)?.value, cost: WidgetFiles.cost(of: app))
+        DrivesEntry(date: Date(), read: Date(), state: WidgetFiles.state("ntfsutil", as: DriveState.self, while: app)?.value, cost: WidgetFiles.cost(of: app))
     }
 }
 
@@ -21,15 +23,14 @@ struct DrivesProvider: TimelineProvider {
     func placeholder(in context: Context) -> DrivesEntry { DrivesEntry(date: Date()) }
     func getSnapshot(in context: Context, completion: @escaping (DrivesEntry) -> Void) { completion(.now()) }
     func getTimeline(in context: Context, completion: @escaping (Timeline<DrivesEntry>) -> Void) {
-        completion(Timeline(entries: [.now()], policy: .after(Date().addingTimeInterval(1800))))
+        let now = DrivesEntry.now()
+        let entries = now.state?.moments(from: now.date).map { DrivesEntry(date: $0.at, read: now.read, state: $0.state, cost: now.cost) } ?? [now]
+        completion(Timeline(entries: entries, policy: .after(Date().addingTimeInterval(1800))))
     }
 }
 
 private func colour(_ tone: Int) -> Color { tone == 1 ? .green : tone == 2 ? .orange : tone == 3 ? .red : .secondary }
-private func size(_ bytes: Int64) -> String {
-    let g = Double(bytes) / 1e9
-    return g >= 1000 ? String(format: "%.1f TB", g / 1000) : "\(Int(g.rounded())) GB"
-}
+private func size(_ bytes: Int64) -> String { DriveState.amount(bytes) }
 
 /// How full a drive is, as a grid of blocks: the app's own picture, small.
 private struct Blocks: View {
@@ -57,7 +58,9 @@ struct DrivesView: View {
             if let s = entry.state {
                 // A small one has room for one drive: the one that needs a look most.
                 let worst = s.drives.max { $0.tone < $1.tone }, one = family == .systemSmall || s.drives.count == 1
-                WidgetHead(word: one ? worst?.name ?? s.word : s.word, color: colour(one ? worst?.tone ?? s.tone : s.tone), at: nil)
+                // An ejected drive may be back by now, so the word comes with its time.
+                let out = (one ? worst.map { [$0] } ?? [] : s.drives).contains { $0.word == DriveState.safe || $0.word == DriveState.ejected }
+                WidgetHead(word: one ? worst?.name ?? s.word : s.word, color: colour(one ? worst?.tone ?? s.tone : s.tone), at: out ? entry.read : nil)
                 if s.drives.isEmpty { empty(s) }
                 else if family == .systemSmall, let worst { self.one(worst, more: s.drives.count - 1) }
                 else { rows(s.drives) }
@@ -121,7 +124,7 @@ struct DrivesView: View {
 
     private func state(_ d: DriveState.One) -> some View {
         HStack(spacing: 4) {
-            Image(systemName: d.tone == 1 ? (d.word.hasPrefix("Safe") ? "checkmark.circle.fill" : "pencil.circle.fill") : d.tone == 3 ? "exclamationmark.triangle.fill" : "lock.circle.fill")
+            Image(systemName: d.tone == 1 ? (d.word == DriveState.safe ? "checkmark.circle.fill" : "pencil.circle.fill") : d.word == DriveState.ejected ? "eject.circle.fill" : d.tone == 3 ? "exclamationmark.triangle.fill" : "lock.circle.fill")
                 .foregroundStyle(colour(d.tone))
             Text(d.word).lineLimit(1)
         }

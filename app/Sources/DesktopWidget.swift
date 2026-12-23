@@ -29,9 +29,8 @@ final class DesktopWidget {
     static func state(of co: Coordinator) -> DriveState {
         let said = StatusLine(co: co).summary
         return DriveState(word: said.0, tone: said.1.level, paused: co.paused, drives: co.drives.map { d in
-            // A gigabyte is as fine as the widget shows.
             .init(id: d.id, name: d.facts.label, word: d.chip.text, why: d.isWritable ? nil : d.chipHelp, tone: d.chip.tone.level,
-                  free: d.freeBytes.map { $0 / 1_000_000_000 * 1_000_000_000 }, size: d.facts.sizeBytes)
+                  free: d.freeBytes.map { DriveState.rough($0, of: d.facts.sizeBytes) }, size: d.facts.sizeBytes)
         })
     }
 }

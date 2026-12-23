@@ -17,8 +17,9 @@ struct Preview {
             ("good", .init(word: "1 drive, writable", tone: 1, paused: false, drives: [good])),
             ("bad", .init(word: "1 drive, one needs you", tone: 3, paused: false, drives: [bad])),
             ("safe", .init(word: "1 drive", tone: 1, paused: false, drives: [safe])),
+            ("ejected", DriveState(word: "1 drive", tone: 1, paused: false, drives: [safe]).moments(from: Date()).last?.state),
             ("three", .init(word: "3 drives, one needs you", tone: 3, paused: true, drives: [good, bad, safe])),
             ("empty", .init(word: "No drive connected", tone: 0, paused: false, drives: [])), ("none", nil)]
-        for (n, s) in all { WidgetShots.draw(n, [.systemSmall, .systemMedium], to: out) { DrivesView(family: $0, entry: .init(date: Date(), state: s, cost: cost)) } }
+        for (n, s) in all { WidgetShots.draw(n, [.systemSmall, .systemMedium], to: out) { DrivesView(family: $0, entry: .init(date: Date(), read: Date(), state: s, cost: cost)) } }
     }
 }

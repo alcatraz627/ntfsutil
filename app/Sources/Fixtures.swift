@@ -76,8 +76,8 @@ enum Fixtures {
                         "checking-helper", "helper-late", "drive-arriving", "mounting-long", "ejecting", "eject-queued",
                         "quick-checking", "self-testing", "waking"]
 
-    private static func facts(_ id: String = "disk4s1", _ label: String = "Elements", size: Int64 = 2_000_398_934_016,
-                              native: String? = nil) -> VolumeFacts {
+    static func facts(_ id: String = "disk4s1", _ label: String = "Elements", size: Int64 = 2_000_398_934_016,
+                      native: String? = nil) -> VolumeFacts {
         VolumeFacts(diskID: id, serial: "5c08f4c03e77ebfe", label: label, sizeBytes: size, bus: "USB", isInternal: false,
                     isWritableMedia: true, nativeMountPoint: native, wholeDisk: String(id.prefix(5)))
     }
@@ -202,4 +202,27 @@ enum Fixtures {
 
 extension HelperReply {
     func with(_ edit: (inout HelperReply) -> Void) -> HelperReply { var c = self; edit(&c); return c }
+}
+
+// ── What the screens say ────────────────────────────────────────────────────
+
+/// Checks what the window and the desktop widget say about a drive, on made-up
+/// ones and without drawing them. Run with `--probe-engine`.
+@MainActor
+func probeScreens() -> [String] {
+    var lines: [String] = []
+    func check<T: Equatable>(_ name: String, _ got: T, _ want: T) { lines.append(got == want ? "ok   \(name)" : "FAIL \(name)  (got: \(got))") }
+
+    let one = DriveState.One(id: "a", name: "Elements", word: "Writable", tone: 1, free: 0, size: 1)
+    func shown(_ edit: (inout DriveState) -> Void) -> DriveState { var s = DriveState(word: "1 drive", tone: 1, paused: false, drives: [one]); edit(&s); return s }
+    let safe = shown { $0.drives[0].word = Drive(facts: Fixtures.facts(), phase: .safeToUnplug, rule: .ask).chip.text }
+    let moments = safe.moments(from: Date(timeIntervalSince1970: 0))
+    check("widget: safe to unplug is said at first, and stops before a redraw can be late", moments.map { "\($0.state.drives[0].word) \($0.at.timeIntervalSince1970 < WidgetHost.gap)" }, ["Safe to unplug true", "Ejected true"])
+    check("widget: any other word stays until it changes", shown { _ in }.moments(from: Date()).count, 1)
+    check("widget: pausing with a drive open for writing draws again", shown { $0.paused = true }.headline == shown { _ in }.headline, false)
+    check("widget: a new reason under the same word draws again", shown { $0.drives[0].why = "Windows left it hibernated" }.headline == shown { _ in }.headline, false)
+    check("widget: free space alone does not", shown { $0.drives[0].free = 9 }.headline == shown { _ in }.headline, true)
+    check("widget: a small volume keeps its free space", DriveState.amount(DriveState.rough(750_000_000, of: 800_000_000)), "744 MB")
+    check("widget: a large one is told in gigabytes", DriveState.amount(DriveState.rough(612_400_000_000, of: 2_000_000_000_000)), "612 GB")
+    return lines
 }

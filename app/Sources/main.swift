@@ -3,7 +3,7 @@
 // flag it runs one of the checks or draws one picture and exits, which is how
 // the app is tested without clicking on it:
 //
-//   --probe-engine                       the table of decision cases
+//   --probe-engine                       the table of decision cases, and what the screens say
 //   --sim <folder> <script>              a scripted scenario on image files
 //   --snapshot <out.png> --fixture <name> [--view menu|hover|drives|activity|setup|quit|settings-<page>] [--light] [--size sm|md|lg] [--hint <text>]
 //   --rehearse <folder> "steps" [--fixture <name>]   the window used by keys and clicks (KitRehearsal)
@@ -19,7 +19,7 @@ func argAfter(_ flag: String) -> String? {
 }
 
 if args.contains("--probe-engine") {
-    let lines = probeEngine()
+    let lines = probeEngine() + MainActor.assumeIsolated { probeScreens() }
     let failed = lines.filter { $0.hasPrefix("FAIL") }.count
     print(lines.joined(separator: "\n"))
     print("\n\(lines.count - failed) passed, \(failed) failed")
