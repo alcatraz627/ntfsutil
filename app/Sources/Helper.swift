@@ -122,13 +122,23 @@ struct SystemDiskOps: DiskOps {
 struct DevDiskOps: DiskOps {
     let dir: String
     func nativeMount(_ diskID: String) async -> Bool {
-        FileManager.default.createFile(atPath: "\(dir)/disks/\(diskID).native", contents: nil)
+        guard !FileManager.default.fileExists(atPath: "\(dir)/disks/\(diskID).native-fails") else { return false }
+        return FileManager.default.createFile(atPath: "\(dir)/disks/\(diskID).native", contents: nil)
     }
     func eject(wholeDisk: String) async -> (ok: Bool, message: String) {
         try? "ejected\n".write(toFile: "\(dir)/ejected-\(wholeDisk)", atomically: true, encoding: .utf8)
         return (true, "")
     }
     func reveal(_ path: String) {}
+}
+
+/// How a mounted drive answered when asked for its free space.
+enum FreeReading: Equatable {
+    case bytes(Int64)
+    /// It answered with an error, so the space is unknown.
+    case failed
+    /// It did not answer in time.
+    case late
 }
 
 /// What can be seen without asking anyone: the mount table and the process list.
@@ -183,20 +193,20 @@ enum LocalProbe {
         return false
     }
 
-    /// Free space on a mounted volume, or nil if it does not answer in time.
-    static func freeBytes(at mountPoint: String, timeout: TimeInterval = 5) async -> Int64? {
+    /// Free space on a mounted volume.
+    static func free(at mountPoint: String, timeout: TimeInterval = 5) async -> FreeReading {
         await withCheckedContinuation { cont in
             let lock = NSLock()
             var done = false
-            func finish(_ v: Int64?) {
+            func finish(_ v: FreeReading) {
                 lock.lock(); defer { lock.unlock() }
                 if !done { done = true; cont.resume(returning: v) }
             }
             DispatchQueue.global(qos: .utility).async {
                 var s = statfs()
-                if statfs(mountPoint, &s) == 0 { finish(Int64(s.f_bavail) * Int64(s.f_bsize)) } else { finish(nil) }
+                if statfs(mountPoint, &s) == 0 { finish(.bytes(Int64(s.f_bavail) * Int64(s.f_bsize))) } else { finish(.failed) }
             }
-            DispatchQueue.global().asyncAfter(deadline: .now() + timeout) { finish(nil) }
+            DispatchQueue.global().asyncAfter(deadline: .now() + timeout) { finish(.late) }
         }
     }
 

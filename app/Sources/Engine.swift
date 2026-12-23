@@ -85,6 +85,9 @@ enum Engine {
             return .mountForWriting
         }
 
+        // A rule belongs to a serial number, so with none there is nothing to
+        // ask about: an answer could not be kept.
+        if s.facts.serial == nil { return .readOnly(s.setup.blocker ?? .unreadable) }
         switch s.rule {
         case .ignore: return .leaveAlone
         case .readOnly: return .readOnly(nil)
@@ -96,7 +99,6 @@ enum Engine {
         if s.held && s.trigger != .plug { return .readOnly(.heldByOwner) }
         if s.paused { return .readOnly(.paused) }
         if let b = s.setup.blocker { return .readOnly(b) }
-        if s.facts.serial == nil { return .readOnly(.unreadable) }
         if s.sessionOpen { return .readOnly(.unclosedSession) }
         if !s.facts.isWritableMedia { return .readOnly(.writeProtected) }
         return .mountForWriting
@@ -109,7 +111,7 @@ enum Engine {
             let mp = r.mountPoint ?? ""
             if r.modeActual == "rw" { return .writable(mountPoint: mp) }
             // The driver declined to write and mounted read-only by itself.
-            return .driverReadOnly(mountPoint: mp, r.reason == "hibernated" ? .hibernated : .dirty)
+            return .driverReadOnly(mountPoint: mp, r.reason == "hibernated" ? .hibernated : r.reason == "unclean" ? .dirty : .mountFailed)
         case HelperCode.unproven: return .readOnly(.driverUnproven)
         case HelperCode.nativeBusy: return .readOnly(.nativeBusy)
         case HelperCode.writeProtected: return .readOnly(.writeProtected)
@@ -141,27 +143,17 @@ enum Engine {
     }
 
     /// The single state the menu bar icon shows for all drives together.
-    enum Overall: Equatable { case none, readOnly, writable, working, attention, paused }
+    enum Overall: Equatable { case none, readOnly, writable, working, attention, fault, safe, paused }
 
-    static func overall(phases: [Phase], paused: Bool, setupBlocked: Bool) -> Overall {
-        var writable = false, working = false, attention = false
-        for p in phases {
-            switch p {
-            case .mounting, .unmounting: working = true
-            case .writable: writable = true
-            case .driverReadOnly: attention = true
-            case .readOnly(let b):
-                if let b, needsOwner(b) { attention = true }
-            case .safeToUnplug: break
-            }
-        }
-        if working { return .working }
-        if attention { return .attention }
-        if phases.isEmpty { return paused ? .paused : .none }
-        if writable { return .writable }
-        if paused { return .paused }
-        _ = setupBlocked
-        return .readOnly
+    /// The worst thing true of any drive comes first.
+    static func overall(_ drives: [Drive], paused: Bool) -> Overall {
+        if drives.contains(where: { $0.health == .bad }) { return .fault }
+        if drives.contains(where: \.inMotion) { return .working }
+        if drives.contains(where: { $0.health == .caution }) { return .attention }
+        if drives.isEmpty { return paused ? .paused : .none }
+        if drives.allSatisfy({ $0.phase == .safeToUnplug }) { return .safe }
+        if drives.contains(where: \.isWritable) { return .writable }
+        return paused ? .paused : .readOnly
     }
 
     /// Does this reason call for the owner, as opposed to being the settled
@@ -211,6 +203,8 @@ func probeEngine() -> [String] {
     eq("unclosed write session at app start (after a power cut): read-only", sit(.readWrite, .appStart) { $0.sessionOpen = true }, .readOnly(.unclosedSession))
     eq("write-protected: read-only", sit(.readWrite, .plug) { $0.facts.isWritableMedia = false }, .readOnly(.writeProtected))
     eq("serial unreadable: read-only", sit(.readWrite, .plug) { $0.facts.serial = nil }, .readOnly(.unreadable))
+    eq("serial unreadable, no rule: no question whose answer could not be kept", sit(.ask, .plug) { $0.facts.serial = nil }, .readOnly(.unreadable))
+    eq("serial unreadable because setup is missing: says so", sit(.ask, .plug) { $0.facts.serial = nil; $0.setup = SetupState() }, .readOnly(.setupMissing))
     eq("unmounted by hand, app restarts: stays unmounted", sit(.readWrite, .appStart) { $0.held = true }, .readOnly(.heldByOwner))
     eq("unmounted by hand, Mac wakes: stays unmounted", sit(.readWrite, .wake) { $0.held = true }, .readOnly(.heldByOwner))
     eq("unmounted by hand, then replugged: mounts again", sit(.readWrite, .plug) { $0.held = true }, .mountForWriting)
@@ -230,6 +224,7 @@ func probeEngine() -> [String] {
     check("helper mounted read-write: writable", reply(0, mode: "rw") == .writable(mountPoint: "/m"))
     check("helper says ok but the driver fell back to read-only on hibernation", reply(0, mode: "ro", reason: "hibernated") == .driverReadOnly(mountPoint: "/m", .hibernated))
     check("fell back for an unclean journal", reply(0, mode: "ro", reason: "unclean") == .driverReadOnly(mountPoint: "/m", .dirty))
+    check("fell back with no reason given: none is made up", reply(0, mode: "ro", reason: "none") == .driverReadOnly(mountPoint: "/m", .mountFailed))
     check("code 24 is a dirty volume", reply(24) == .readOnly(.dirty))
     check("code 25 is a hibernated volume", reply(25) == .readOnly(.hibernated))
     check("code 23 is an unreadable volume", reply(23) == .readOnly(.unreadable))
@@ -252,13 +247,14 @@ func probeEngine() -> [String] {
     check("sleep: past the deadline leaves none", Engine.sleepWait(deadline: t0, now: t0.addingTimeInterval(5)) == 0)
 
     typealias O = Engine.Overall
-    func ov(_ p: [Phase], paused: Bool = false) -> O { Engine.overall(phases: p, paused: paused, setupBlocked: false) }
+    func ov(_ p: [Phase], paused: Bool = false) -> O { Engine.overall(p.map { Drive(facts: usb, phase: $0, rule: .ask) }, paused: paused) }
     check("icon: no drives", ov([]) == .none)
     check("icon: paused with no drives", ov([], paused: true) == .paused)
     check("icon: read-only by choice is calm", ov([.readOnly(nil)]) == .readOnly)
     check("icon: writable", ov([.writable(mountPoint: "/m")]) == .writable)
     check("icon: working wins while anything is in motion", ov([.writable(mountPoint: "/m"), .mounting]) == .working)
     check("icon: a drive needing the owner outranks a healthy one", ov([.writable(mountPoint: "/m"), .readOnly(.hibernated)]) == .attention)
+    check("icon: mounted read-only from a terminal is calm", ov([.driverReadOnly(mountPoint: "/m", nil)]) == .readOnly)
     check("icon: a drive held by the owner is not an alarm", ov([.readOnly(.heldByOwner)]) == .readOnly)
     check("icon: a new drive awaiting an answer asks for attention", ov([.readOnly(.awaitingAnswer)]) == .attention)
     return lines

@@ -29,7 +29,7 @@ final class DesktopWidget {
     static func state(of co: Coordinator) -> DriveState {
         let said = StatusLine(co: co).summary
         return DriveState(word: said.0, tone: said.1.level, paused: co.paused, drives: co.drives.map { d in
-            .init(id: d.id, name: d.facts.label, word: d.chip.text, why: d.isWritable ? nil : d.chipHelp, tone: d.chip.tone.level,
+            .init(id: d.id, name: d.facts.label, word: d.chip.text, why: d.chip.tone == .good && d.isWritable ? nil : d.chipHelp, tone: d.chip.tone.level,
                   free: d.freeBytes.map { DriveState.rough($0, of: d.facts.sizeBytes) }, size: d.facts.sizeBytes)
         })
     }

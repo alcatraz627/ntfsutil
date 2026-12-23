@@ -19,7 +19,7 @@ enum Rule: String, Codable, CaseIterable {
 
     var title: String {
         switch self {
-        case .ask: return "Ask each time"
+        case .ask: return "Ask once"
         case .readWrite: return "Read and write"
         case .readOnly: return "Read only"
         case .ignore: return "Ignore this drive"
@@ -92,8 +92,8 @@ enum Blocker: String, Codable, Equatable {
         case .mountFailed: return "The drive could not be mounted for writing."
         case .mountPointUnusable: return "The folder this drive mounts at cannot be used."
         case .paused: return "Automatic mounting is paused."
-        case .awaitingAnswer: return "This drive has not been used with this Mac before."
-        case .heldByOwner: return "You unmounted this drive. It stays that way until it is plugged in again."
+        case .awaitingAnswer: return "This drive has no rule yet."
+        case .heldByOwner: return "Closed for writing until it is plugged in again."
         case .notResponding: return "The drive has stopped answering."
         case .driverStopped: return "The driver stopped unexpectedly."
         }
@@ -117,8 +117,8 @@ enum Blocker: String, Codable, Equatable {
         case .mountFailed: return "Read-only, the last mount for writing failed"
         case .mountPointUnusable: return "Read-only, its mount folder cannot be used"
         case .paused: return "Read-only while auto-mount is off"
-        case .awaitingAnswer: return "New drive, waiting for your choice of rule"
-        case .heldByOwner: return "Read-only because you unmounted it"
+        case .awaitingAnswer: return "Read-only until you choose a rule"
+        case .heldByOwner: return "Closed for writing until it is plugged in again"
         case .notResponding: return "The drive has stopped answering"
         case .driverStopped: return "Read-only, the driver stopped unexpectedly"
         }
@@ -133,15 +133,15 @@ enum Blocker: String, Codable, Equatable {
         case .fuseUnsafe: return "Reinstall FUSE-T so its files belong to the system."
         case .unclosedSession: return "Check it with chkdsk on Windows, or mount it for writing anyway. A quick check is offered here."
         case .unreadable: return "Try another cable or port. If it persists, check the drive on Windows."
-        case .twinMounted: return "Unmount the other drive first. Only one of the pair can be open for writing at a time."
+        case .twinMounted: return "Eject the other drive first. Only one of the pair can be open for writing at a time."
         case .writeProtected: return "Look for a lock switch on the drive or its enclosure."
         case .hibernated: return "Start Windows with this drive attached and choose Shut down. Restart and Sleep leave it locked."
         case .dirty: return "Attach it to Windows and let it finish its check. This app never repairs a drive."
         case .nativeBusy: return "Close Finder windows and previews on the drive, then choose Mount for writing."
         case .mountFailed: return "Unplug the drive, plug it back in and try again. The Activity tab has the driver's own message."
         case .mountPointUnusable: return "Move or rename the folder named in the Activity tab."
-        case .paused: return "Turn automatic mounting back on from the menu."
-        case .awaitingAnswer: return "Choose what to do with it. Your answer is remembered for this drive."
+        case .paused: return "Resume it, or choose Mount for writing."
+        case .awaitingAnswer: return "It is read-only until you choose. Your choice is remembered."
         case .heldByOwner: return "Choose Mount for writing, or plug it in again."
         case .notResponding: return "Wait a moment. If it does not recover, use Force unmount, which can lose unsaved changes."
         case .driverStopped: return "Check the drive before writing to it again."
@@ -156,11 +156,37 @@ enum Phase: Equatable {
     case mounting
     case writable(mountPoint: String)
     /// Mounted by the third-party driver but read-only, because the driver
-    /// itself declined to write (a hibernated volume, for instance).
-    case driverReadOnly(mountPoint: String, Blocker)
+    /// itself declined to write (a hibernated volume, for instance) or because
+    /// that is what was asked for in a terminal. The reason is nil when unknown.
+    case driverReadOnly(mountPoint: String, Blocker?)
     case unmounting
     /// Unmounted and the driver has exited. The only state called safe.
     case safeToUnplug
+}
+
+/// What a quick check found, in the words shown under the drive.
+struct CheckResult: Equatable {
+    var lines: [String]
+    /// The check ran and nothing was wrong.
+    var clean = false
+    /// What the result is worth. Shown with it, and left out of the log.
+    var note: String?
+
+    init(lines: [String], clean: Bool = false, note: String? = nil) { (self.lines, self.clean, self.note) = (lines, clean, note) }
+
+    init(_ r: HelperReply) {
+        switch r.code {
+        case HelperCode.ok, HelperCode.checkFoundProblems:
+            lines = [r.dirty == true ? "Windows has flagged this drive as needing a check." : "Windows has not flagged this drive."]
+            if r.hibernated == true { lines.append("Windows is hibernated on this drive.") }
+            lines.append(r.quickCheck == "ok" ? "The quick structure check found no problems." : "The quick structure check found problems. \(r.message)")
+            clean = r.quickCheck == "ok" && r.dirty != true && r.hibernated != true
+            note = "This is a quick look, not a full check. Only chkdsk on Windows examines every file."
+        case HelperCode.alreadyHeld: lines = ["The drive is open, so it was not checked. Make it read-only first."]
+        case HelperCode.notInstalled: lines = [Blocker.setupMissing.sentence]
+        default: lines = ["The drive could not be checked. \(r.message)"]
+        }
+    }
 }
 
 /// One line in the Activity tab.

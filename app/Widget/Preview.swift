@@ -15,11 +15,11 @@ struct Preview {
         let safe = DriveState.One(id: "c", name: "Old", word: "Safe to unplug", why: "Unmounted and ejected, safe to unplug", tone: 1, free: nil, size: tb / 4)
         let all: [(String, DriveState?)] = [
             ("good", .init(word: "1 drive, writable", tone: 1, paused: false, drives: [good])),
-            ("bad", .init(word: "1 drive, one needs you", tone: 3, paused: false, drives: [bad])),
+            ("bad", .init(word: "1 drive needs attention", tone: 3, paused: false, drives: [bad])),
             ("safe", .init(word: "1 drive", tone: 1, paused: false, drives: [safe])),
             ("ejected", DriveState(word: "1 drive", tone: 1, paused: false, drives: [safe]).moments(from: Date()).last?.state),
-            ("three", .init(word: "3 drives, one needs you", tone: 3, paused: true, drives: [good, bad, safe])),
-            ("empty", .init(word: "No drive connected", tone: 0, paused: false, drives: [])), ("none", nil)]
+            ("three", .init(word: "1 drive needs attention", tone: 3, paused: true, drives: [good, bad, safe])),
+            ("empty", .init(word: "No NTFS drive connected", tone: 0, paused: false, drives: [])), ("none", nil)]
         for (n, s) in all { WidgetShots.draw(n, [.systemSmall, .systemMedium], to: out) { DrivesView(family: $0, entry: .init(date: Date(), read: Date(), state: s, cost: cost)) } }
     }
 }

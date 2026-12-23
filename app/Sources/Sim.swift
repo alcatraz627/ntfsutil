@@ -79,7 +79,7 @@ final class Sim {
         case .readOnly(let b): out["phase"] = "readonly"; out["blocker"] = b?.rawValue ?? "none"
         case .mounting: out["phase"] = "mounting"
         case .writable(let mp): out["phase"] = "writable"; out["mp"] = mp
-        case .driverReadOnly(let mp, let b): out["phase"] = "driver-ro"; out["blocker"] = b.rawValue; out["mp"] = mp
+        case .driverReadOnly(let mp, let b): out["phase"] = "driver-ro"; out["blocker"] = b?.rawValue ?? "none"; out["mp"] = mp
         case .unmounting: out["phase"] = "unmounting"
         case .safeToUnplug: out["phase"] = "safe"
         }
@@ -131,6 +131,9 @@ final class Sim {
                 if let f = facts(id), let s = f.serial, let r = ruleNamed(w.count > 2 ? w[2] : "") { co.setRule(r, serial: s) } else { fail(n, line, "bad rule") }
             case "answer":
                 if let r = ruleNamed(w.count > 2 ? w[2] : "") { await co.answer(id, rule: r) }
+            case "choose":
+                // The same choice from Settings, which knows a drive only by its serial.
+                if let s = facts(id)?.serial, let r = ruleNamed(w.count > 2 ? w[2] : "") { await co.choose(r, serial: s) }
             case "mount": await co.mountForWriting(id, acceptRisk: w.contains("risk"))
             case "unmount": await co.unmount(id)
             case "force-unmount": await co.unmount(id, force: true)
@@ -155,10 +158,12 @@ final class Sim {
             case "cli-off":
                 if let s = facts(id)?.serial { _ = await helperCall(["unmount", id, s]) }
             case "cli-mount":
-                if let s = facts(id)?.serial { _ = await helperCall(["mount", id, s, "rw"]) }
+                if let s = facts(id)?.serial { _ = await helperCall(["mount", id, s, w.count > 2 ? w[2] : "rw"]) }
             case "native-busy":
                 if w.count > 2, w[2] == "off" { try? FileManager.default.removeItem(atPath: "\(dir)/disks/\(id).native-busy") }
                 else { FileManager.default.createFile(atPath: "\(dir)/disks/\(id).native-busy", contents: nil) }
+            case "native-fails":
+                FileManager.default.createFile(atPath: "\(dir)/disks/\(id).native-fails", contents: nil)
             case "write":
                 if let mp = co.drive(id)?.mountPoint {
                     do { try "data\n".write(toFile: "\(mp)/\(w.count > 2 ? w[2] : "file.txt")", atomically: false, encoding: .utf8) }

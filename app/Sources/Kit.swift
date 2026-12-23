@@ -135,13 +135,15 @@ struct StateChip: View {
     }
 }
 
-/// A plain button: an icon and a word, shaded on hover, no border at rest.
+/// A plain button: an icon and a word, shaded on hover, no border at rest. The
+/// one that matters most in its group is shaded at rest too.
 struct KitButton: View {
     let title: String
     let symbol: String
     var role: Tone = .quiet
     /// What clicking does, said once. Nil when the label already says it.
     var help: String? = nil
+    var shade = false
     /// Show the icon alone. The title then lives in the tooltip and the label.
     var iconOnly = false
     let action: () -> Void
@@ -158,7 +160,7 @@ struct KitButton: View {
             }
             .foregroundStyle(role == .bad ? AnyShapeStyle(Tone.bad.color) : AnyShapeStyle(.primary))
             .padding(.horizontal, sc(9)).padding(.vertical, sc(5))
-            .background(RoundedRectangle(cornerRadius: sc(6)).fill(Color.primary.opacity(hover && enabled ? 0.10 : 0.05)))
+            .background(RoundedRectangle(cornerRadius: sc(6)).fill(Color.primary.opacity(hover && enabled ? 0.13 : shade ? 0.08 : 0)))
             .opacity(enabled ? 1 : 0.4)
         }
         .buttonStyle(.plain)

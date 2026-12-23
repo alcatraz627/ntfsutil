@@ -67,7 +67,7 @@ seen() { [ -f "$LOG" ] && jq -e --arg t "$1" 'map(select(.drive == "LIVECHECK" a
 wait_for() { local i=0; while [ "$i" -lt 30 ]; do seen "$1" && return 0; sleep 0.5; i=$((i + 1)); done; return 1; }
 
 DEV="$(hdiutil attach "$WORK/live.dmg" 2>/dev/null | awk '{print $1; exit}')"
-if wait_for "has not been used with this Mac before"; then
+if wait_for "has no rule yet"; then
   pass "a plugged-in NTFS volume is noticed and left read-only as a new drive"
 else
   fail "a plugged-in NTFS volume is noticed and left read-only as a new drive" "activity: $(jq -c '.[0:3]' "$LOG" 2>/dev/null)"

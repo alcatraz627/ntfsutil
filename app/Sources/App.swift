@@ -34,7 +34,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
         co = Coordinator(store: Store(dir: Store.defaultDir), mounter: SudoMounter(), ops: SystemDiskOps())
         co.notify = { [weak self] title, body in self?.post(title, body) }
 
-        status = StatusController(co: co, openSettings: { [weak self] in self?.openSettings() }) { [weak self] tab in self?.showManager(tab) }
+        status = StatusController(co: co, openSettings: { [weak self] in self?.showSettings($0) }) { [weak self] tab in self?.showManager(tab) }
         LookStore.shared.look.apply()
         AppMenu.install(appName: "NTFSUtil", settings: (self, #selector(openSettings)))
 
@@ -131,8 +131,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
     }
 
     /// Settings is a tab of the one window, on the page that was open last.
-    @objc private func openSettings() {
-        let page = SettingsKit.settingsPage(in: ManagerView.settings)
+    @objc private func openSettings() { showSettings(nil) }
+
+    private func showSettings(_ page: String?) {
+        let page = page ?? SettingsKit.settingsPage(in: ManagerView.settings)
         showManager(nil)
         managerState.place = page
     }
