@@ -96,7 +96,7 @@ private struct SettingLine<C: View>: View {
 struct MountingPage: View {
     @ObservedObject var co: Coordinator
     var body: some View {
-        PageBody { PlugPreview(paused: co.paused, rule: co.defaultRule) } content: {
+        PageBody { PlugPreview(paused: co.paused, rule: co.defaultRule, setup: co.setupChecked ? co.setup : .ready) } content: {
             Card(title: "Automatic mounting", symbol: "bolt.horizontal") {
                 SettingLine(id: "auto", name: "Mount drives automatically", detail: "When off, every drive is left read-only until you choose otherwise.", symbol: "bolt.horizontal") {
                     Toggle("Mount drives automatically", isOn: Binding(get: { !co.paused }, set: { on in Task { await co.setPaused(!on) } }))
@@ -112,20 +112,29 @@ struct MountingPage: View {
 }
 
 /// What a new drive does when it is plugged in, with the settings as they are now.
-private struct PlugPreview: View {
-    let paused: Bool, rule: Rule
+struct PlugPreview: View {
+    let paused: Bool, rule: Rule, setup: SetupState
+
+    /// The answer the app itself would give for a healthy drive.
+    var outcome: (symbol: String, words: String, tone: Tone) {
+        let healthy = VolumeFacts(diskID: "", serial: "new", label: "", sizeBytes: 1, bus: "USB", isInternal: false, isWritableMedia: true, wholeDisk: "")
+        switch Engine.decide(Situation(facts: healthy, rule: rule, trigger: .plug, paused: paused, setup: setup)) {
+        case .mountForWriting: return ("pencil.circle.fill", "Read and write", .good)
+        case .leaveAlone: return ("eye.slash", "Left alone", .quiet)
+        case .readOnly(.paused): return ("pause.circle", "Read-only", .caution)
+        case .readOnly(.awaitingAnswer): return ("lock.circle", "Read-only until you answer", .caution)
+        case .readOnly(let b): return ("lock.circle", b?.short ?? "Read-only", .caution)
+        }
+    }
+
     var body: some View {
-        let (symbol, words, tone): (String, String, Color) =
-            paused ? ("pause.circle", "Read-only", Tone.caution.color)
-            : rule == .readWrite ? ("pencil.circle.fill", "Read and write", Tone.good.color)
-            : rule == .ignore ? ("eye.slash", "Left alone", Tone.quiet.color)
-            : ("lock.circle", rule == .ask ? "Read-only until you answer" : "Read-only", Tone.caution.color)
+        let (symbol, words, tone) = outcome
         HStack(spacing: sc(8)) {
             step("externaldrive.badge.plus", "New drive", .secondary)
             arrow
             step(paused ? "pause.circle" : "bolt.horizontal.circle", paused ? "Mounting is off" : rule.title, .secondary)
             arrow
-            step(symbol, words, tone)
+            step(symbol, words, tone.color)
         }
         .padding(sc(14)).frame(maxWidth: .infinity)
         .modifier(SettingsKit.Surface())

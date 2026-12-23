@@ -118,6 +118,10 @@ final class Coordinator: ObservableObject {
         arriving.filter { drive($0.key) == nil }.map { (id: $0.key, name: $0.value) }.sorted { $0.id < $1.id }
     }
 
+    /// Known drives that may be named while none is connected. An ignored one is
+    /// not mentioned outside its row in Settings.
+    var awayDrives: [(serial: String, label: String, rule: Rule)] { knownDrives.filter { $0.rule != .ignore } }
+
     var overall: Engine.Overall {
         Engine.overall(phases: drives.map(\.phase), paused: paused, setupBlocked: !setup.ready)
     }
@@ -633,6 +637,9 @@ final class Coordinator: ObservableObject {
     func setDefaultRule(_ rule: Rule) {
         store.update { $0.defaultRule = rule }
         defaultRule = rule
+        // It is also the rule of every drive that was never given one of its own.
+        for d in drives { mark(d.id) { $0.rule = store.rule(for: d.facts.serial) } }
+        publishKnown()
     }
 
     func quickCheck(_ id: String) async {

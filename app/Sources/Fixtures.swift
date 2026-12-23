@@ -168,6 +168,7 @@ enum Fixtures {
             setup = SetupState(); detail = HelperReply(code: HelperCode.notInstalled)
             drives = [drive(.readOnly(.setupMissing))]
         case "driver-unproven":
+            co.setDefaultRule(.readWrite)
             setup.driverProven = false; detail.proven = false; detail.provenAt = ""
             drives = [drive(.readOnly(.driverUnproven))]
         case "self-test-failed":
@@ -212,6 +213,8 @@ extension HelperReply {
 func probeScreens() -> [String] {
     var lines: [String] = []
     func check<T: Equatable>(_ name: String, _ got: T, _ want: T) { lines.append(got == want ? "ok   \(name)" : "FAIL \(name)  (got: \(got))") }
+    let dir = FileManager.default.temporaryDirectory.appendingPathComponent("ntfsutil-probe-\(ProcessInfo.processInfo.processIdentifier)")
+    defer { try? FileManager.default.removeItem(at: dir) }
 
     let one = DriveState.One(id: "a", name: "Elements", word: "Writable", tone: 1, free: 0, size: 1)
     func shown(_ edit: (inout DriveState) -> Void) -> DriveState { var s = DriveState(word: "1 drive", tone: 1, paused: false, drives: [one]); edit(&s); return s }
@@ -224,5 +227,23 @@ func probeScreens() -> [String] {
     check("widget: free space alone does not", shown { $0.drives[0].free = 9 }.headline == shown { _ in }.headline, true)
     check("widget: a small volume keeps its free space", DriveState.amount(DriveState.rough(750_000_000, of: 800_000_000)), "744 MB")
     check("widget: a large one is told in gigabytes", DriveState.amount(DriveState.rough(612_400_000_000, of: 2_000_000_000_000)), "612 GB")
+
+    let gb: Int64 = 1_000_000_000
+    let row = SpaceRow(free: 99 * gb, size: 100 * gb, blocks: 44)
+    check("space: a lit block says what is used, a dark one what is free", [row?.says(0), row?.says(1)], ["\(sizeText(gb)) used, 1% full", "\(sizeText(99 * gb)) free"])
+    check("space: a drive that reports no size has no blocks", SpaceRow(free: 0, size: 0, blocks: 44)?.says(0), nil)
+
+    var unproven = SetupState.ready
+    unproven.driverProven = false
+    check("preview: a new drive with writing on", PlugPreview(paused: false, rule: .readWrite, setup: .ready).outcome.words, "Read and write")
+    check("preview: no writing is promised before the driver is proven", PlugPreview(paused: false, rule: .readWrite, setup: unproven).outcome.words, Blocker.driverUnproven.short)
+
+    let store = Store(dir: dir)
+    store.update { $0.labels = ["1": "Elements", "2": "Private"]; $0.rules = ["2": .ignore]; $0.defaultRule = .readOnly }
+    let co = Coordinator(store: store, mounter: DevMounter(helper: "/usr/bin/false", dir: dir.path), ops: DevDiskOps(dir: dir.path))
+    co.applyFixture(drives: [Drive(facts: Fixtures.facts(), phase: .readOnly(nil), rule: .readOnly)], setup: .ready, detail: HelperReply(code: 0), paused: false, activity: [], known: co.knownDrives)
+    check("no drive connected: an ignored one is not named", co.awayDrives.map(\.label), ["Elements"])
+    co.setDefaultRule(.readWrite)
+    check("a new default is at once the rule of a drive without its own", [co.knownDrives.first { $0.serial == "1" }?.rule, co.drives[0].rule], [.readWrite, .readWrite])
     return lines
 }

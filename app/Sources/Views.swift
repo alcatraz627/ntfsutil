@@ -22,7 +22,7 @@ extension Drive {
         case .writable: return ("Writable", .good, nil)
         case .mounting: return ("Mounting", .caution, nil)
         case .unmounting: return ("Unmounting", .caution, nil)
-        case .safeToUnplug: return ("Safe to unplug", .good, "checkmark.circle.fill")
+        case .safeToUnplug: return (DriveState.safe, .good, "checkmark.circle.fill")
         case .driverReadOnly: return ("Read-only", .caution, nil)
         case .readOnly(let b):
             guard let b else { return ("Read-only", .quiet, nil) }
@@ -666,7 +666,7 @@ struct DrivesTab: View {
     var body: some View {
         if !co.setupChecked { ArrivingCard(name: nil, flat: true) }
         ForEach(co.arrivingNames, id: \.id) { ArrivingCard(name: $0.name, flat: true) }
-        if co.drives.isEmpty && co.arriving.isEmpty && co.setupChecked { NoDrives(known: co.knownDrives) }
+        if co.drives.isEmpty && co.arriving.isEmpty && co.setupChecked { NoDrives(known: co.awayDrives) }
         ForEach(co.drives) { d in DriveCard(co: co, drive: d) }
     }
 }
@@ -727,6 +727,25 @@ struct NoDrives: View {
     }
 }
 
+/// A drive's space laid over a row of blocks. A block that is only partly used
+/// is lit, so it counts as used. Nil when the drive's size is not known.
+struct SpaceRow {
+    let used: Int64, free: Int64, part: Double, lit: Int
+
+    init?(free: Int64, size: Int64, blocks: Int) {
+        guard size > 0 else { return nil }
+        self.free = free
+        used = max(size - free, 0)
+        part = Double(used) / Double(size)
+        lit = Int((part * Double(blocks)).rounded(.up))
+    }
+
+    /// What a block stands for: the used space, or the free space.
+    func says(_ block: Int) -> String {
+        block < lit ? "\(sizeText(used)) used, \(Int((part * 100).rounded()))% full" : "\(sizeText(free)) free"
+    }
+}
+
 /// How full a drive is, as a row of blocks. Pointing at one says how much of the
 /// drive lies up to there. While the drive is being worked on, light runs along it.
 struct SpaceBlocks: View {
@@ -735,15 +754,14 @@ struct SpaceBlocks: View {
     private let count = 44
 
     var body: some View {
-        let total = Double(max(drive.facts.sizeBytes, 1))
+        let row = drive.freeBytes.flatMap { SpaceRow(free: $0, size: drive.facts.sizeBytes, blocks: count) }
         VStack(alignment: .leading, spacing: sc(4)) {
-            if let free = drive.freeBytes {
-                let used = 1 - Double(free) / total, lit = Int((used * Double(count)).rounded(.up))
-                let tint: Color = used > 0.95 ? Tone.bad.color : used > 0.85 ? Tone.caution.color : .blue
+            if let row {
+                let tint: Color = row.part > 0.95 ? Tone.bad.color : row.part > 0.85 ? Tone.caution.color : .blue
                 HStack(spacing: 2) {
                     ForEach(0..<count, id: \.self) { i in
                         RoundedRectangle(cornerRadius: 1.5)
-                            .fill(i < lit ? tint.opacity(over.map { i <= $0 } == true ? 1 : 0.7) : Color.primary.opacity(over.map { i <= $0 } == true ? 0.24 : 0.1))
+                            .fill(i < row.lit ? tint.opacity(over.map { i <= $0 } == true ? 1 : 0.7) : Color.primary.opacity(over.map { i <= $0 } == true ? 0.24 : 0.1))
                             .scaleEffect(y: over == i ? 1.35 : 1)
                     }
                 }
@@ -760,14 +778,9 @@ struct SpaceBlocks: View {
                 .animation(Motion.fast, value: over)
                 .accessibilityHidden(true)
             }
-            Text(over.map(said) ?? drive.capacity).font(PT.label).monospacedDigit().textSelection(.enabled)
+            Text(over.flatMap { row?.says($0) } ?? drive.capacity).font(PT.label).monospacedDigit().textSelection(.enabled)
         }
         .frame(maxWidth: .infinity, alignment: .leading)
-    }
-
-    private func said(_ i: Int) -> String {
-        let total = Double(drive.facts.sizeBytes), used = total - Double(drive.freeBytes ?? 0), at = total * Double(i + 1) / Double(count)
-        return at <= used ? "\(sizeText(Int64(used))) used, \(Int((used / total * 100).rounded()))% full" : "\(sizeText(Int64(total - used))) free"
     }
 }
 
