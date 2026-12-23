@@ -2,7 +2,7 @@
 
 Newest first. Versions match `VERSION` and the GitHub release tags.
 
-## Unreleased
+## 1.6.0 (2026-12-23)
 
 ### Added
 - Search in Settings: ⌘F, then the arrows or Return. The setting found is lit.
