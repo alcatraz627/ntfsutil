@@ -2,7 +2,7 @@
 
 Newest first. Versions match `VERSION` and the GitHub release tags.
 
-## Unreleased
+## 1.6.1 (2026-12-23)
 
 ### Fixed
 - The widget says "Safe to unplug" for 20 seconds and then "Ejected", with the time. The old word could stay after the drive came back.
