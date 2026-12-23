@@ -23,6 +23,7 @@ PLIST="$HOME/Library/LaunchAgents/$BUNDLE_ID.plist"
 LOG="$HOME/Library/Logs/ntfsutil/app.log"
 MODE="${1:-}"
 source "$ROOT/sdk.sh"   # an SDK the command line tools can build SwiftUI with
+source "$ROOT/Vendor/ClaudeMacWidget/sign.sh"   # app_sign, so macOS keeps the permissions it was given
 
 discard() { if command -v trash >/dev/null 2>&1; then trash "$@"; else rm -rf "$@"; fi; }
 
@@ -91,9 +92,10 @@ printf '%s\n' "$REPO" > "$STAGE/Contents/Resources/repo-path"
 cp "$REPO/CHANGELOG.md" "$STAGE/Contents/Resources/CHANGELOG.md"
 # The app icon, made from assets/icon.svg by make-icon.sh.
 cp "$REPO/app/AppIcon.icns" "$STAGE/Contents/Resources/AppIcon.icns"
-# Ad-hoc signature, with the bundle id as the requirement so a permission
-# granted to one build (notifications) carries over to the next.
-/usr/bin/codesign --sign - --force --deep -r="designated => identifier \"$BUNDLE_ID\"" "$STAGE" >/dev/null 2>&1
+# Without our certificate, the bundle id as the requirement carries a
+# permission (notifications) over to the next build.
+ADHOC=(-r="designated => identifier \"$BUNDLE_ID\"")
+app_sign "$STAGE" "${ADHOC[@]}"
 [ -d "$BUILD_APP" ] && rm -rf "$BUILD_APP"
 mv -f "$STAGE" "$BUILD_APP"
 echo "  built $BUILD_APP"
@@ -107,7 +109,7 @@ if [ "$MODE" = "--install" ]; then
   # widget would both register it. The app is signed again after it, and not
   # with --deep, which would take the widget's sandbox away.
   if "$ROOT/Widget/build-widget.sh" "$INSTALL_APP"; then
-    /usr/bin/codesign --sign - --force -r="designated => identifier \"$BUNDLE_ID\"" "$INSTALL_APP" >/dev/null 2>&1
+    app_sign "$INSTALL_APP" "${ADHOC[@]}"
   else
     echo "[build] WARN: widget not built; the app is installed without it"
   fi
