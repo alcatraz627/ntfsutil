@@ -29,12 +29,16 @@ public final class OutsideClick {
         }
         let others = NSEvent.addGlobalMonitorForEvents(matching: presses) { [weak self] e in
             guard let self else { return }
-            let left = e.type == .leftMouseDown
-            if left, self.pointerIsOnIcon { return }
-            self.closedAt = left ? ProcessInfo.processInfo.systemUptime : -1
-            self.close()
+            self.pressed(left: e.type == .leftMouseDown, onIcon: self.pointerIsOnIcon)
         }
         monitors = [own, others].compactMap { $0 }
+    }
+
+    /// A press somewhere outside the panel.
+    func pressed(left: Bool, onIcon: Bool) {
+        if left, onIcon { return }
+        closedAt = left ? ProcessInfo.processInfo.systemUptime : -1
+        close()
     }
 
     /// A window with a title bar. The panel, the icon and a menu have none.
