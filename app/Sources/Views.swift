@@ -573,6 +573,15 @@ struct ManagerView: View {
         .init("general", "General", "gearshape.fill", .gray),
         .init("look", "Look", "paintbrush.fill", .blue),
     ]
+    /// Every setting by name. The row with the same id is lit when the search is on it.
+    static let search = SettingsKit.Search([
+        .init("auto", "Mount drives automatically", page: "mounting", words: "pause plug in"),
+        .init("new", "A drive never seen before", page: "mounting", words: "default rule ask read-only write unknown"),
+        .init("rules", "Rules", page: "known", words: "drive forget serial read-only write ignore"),
+        .init("dock", "Show in Dock and app switcher", page: "general", words: "cmd tab icon window"),
+        .init("theme", "Theme", page: "look", words: "dark light appearance"),
+        .init("size", "Text size", page: "look", words: "larger smaller zoom scale"),
+    ], pages: settings, kept: "settings.search")
     private var size: Binding<SettingsKit.Size> {
         Binding(get: { UIScale.current.kit }, set: { scale.size = UISize($0) })
     }
@@ -581,8 +590,9 @@ struct ManagerView: View {
         let said = StatusLine(co: co).summary
         VStack(alignment: .leading, spacing: 0) {
             SettingsKit.TopBar(AppFacts.kit, state: said.0, tone: said.1.color, tabs: Self.tabs, settings: Self.settings,
-                               place: $state.place, look: $looks.look, size: size, icon: { LiveMark(co: co) }, back: { map })
-            content.id(state.place).transition(.opacity)
+                               place: $state.place, look: $looks.look, size: size, search: Self.search,
+                               icon: { LiveMark(co: co) }, back: { map })
+            content.id(state.place).transition(.opacity).finds(Self.search)
                 .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
         }
         .animation(NSWorkspace.shared.accessibilityDisplayShouldReduceMotion ? nil : .easeOut(duration: 0.14), value: state.place)

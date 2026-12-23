@@ -18,8 +18,9 @@ final class LookStore: ObservableObject {
 }
 
 extension UISize {
-    var kit: SettingsKit.Size { self == .sm ? .small : self == .md ? .medium : .large }
-    init(_ s: SettingsKit.Size) { self = s == .small ? .sm : s == .medium ? .md : .lg }
+    private static let pairs: [(UISize, SettingsKit.Size)] = [(.xs, .smallest), (.sm, .small), (.md, .medium), (.lg, .large), (.xl, .largest)]
+    var kit: SettingsKit.Size { Self.pairs.first { $0.0 == self }!.1 }
+    init(_ s: SettingsKit.Size) { self = Self.pairs.first { $0.1 == s }!.0 }
 }
 
 enum AppFacts {
@@ -75,7 +76,7 @@ private struct PageBody<Preview: View, Content: View>: View {
 }
 
 private struct SettingLine<C: View>: View {
-    let name: String, detail: String, symbol: String
+    let id: String, name: String, detail: String, symbol: String
     @ViewBuilder var control: C
     var body: some View {
         HStack(spacing: sc(10)) {
@@ -87,6 +88,7 @@ private struct SettingLine<C: View>: View {
             Spacer(minLength: 8)
             control
         }
+        .setting(id)
         .padding(.horizontal, PT.rowH).padding(.vertical, PT.rowV)
     }
 }
@@ -96,12 +98,12 @@ struct MountingPage: View {
     var body: some View {
         PageBody { PlugPreview(paused: co.paused, rule: co.defaultRule) } content: {
             Card(title: "Automatic mounting", symbol: "bolt.horizontal") {
-                SettingLine(name: "Mount drives automatically", detail: "When off, every drive is left read-only until you choose otherwise.", symbol: "bolt.horizontal") {
+                SettingLine(id: "auto", name: "Mount drives automatically", detail: "When off, every drive is left read-only until you choose otherwise.", symbol: "bolt.horizontal") {
                     Toggle("Mount drives automatically", isOn: Binding(get: { !co.paused }, set: { on in Task { await co.setPaused(!on) } }))
                         .labelsHidden().toggleStyle(.switch).controlSize(.small)
                 }
                 Hairline()
-                SettingLine(name: "A drive never seen before", detail: "\"Ask each time\" leaves it read-only until you answer once.", symbol: "questionmark.circle") {
+                SettingLine(id: "new", name: "A drive never seen before", detail: "\"Ask each time\" leaves it read-only until you answer once.", symbol: "questionmark.circle") {
                     RulePicker(rule: co.defaultRule, help: "Rule for drives not seen before") { co.setDefaultRule($0) }
                 }
             }
@@ -167,6 +169,7 @@ struct KnownDrivesPage: View {
                     .padding(.horizontal, PT.rowH).padding(.vertical, PT.rowV)
                 }
             }
+            .setting("rules")
         }
     }
 }
@@ -176,7 +179,7 @@ struct GeneralPage: View {
     var body: some View {
         PageBody { EmptyView() } content: {
             Card(title: "Windows", symbol: "macwindow") {
-                SettingLine(name: "Show in Dock and app switcher", detail: "While a window is open. macOS shows the two together.", symbol: "dock.rectangle") {
+                SettingLine(id: "dock", name: "Show in Dock and app switcher", detail: "While a window is open. macOS shows the two together.", symbol: "dock.rectangle") {
                     Toggle("Show in Dock and app switcher", isOn: $inSwitcher).labelsHidden().toggleStyle(.switch).controlSize(.small)
                         .onChange(of: inSwitcher) { DockPresence.apply() }
                 }
@@ -195,9 +198,9 @@ struct LookPage: View {
             HoverSummary(co: co).panelSurface().padding(sc(14)).frame(maxWidth: .infinity).modifier(SettingsKit.Surface())
         } content: {
             Card(title: "Look", symbol: "paintbrush") {
-                SettingLine(name: "Theme", detail: "System follows the Mac.", symbol: "circle.lefthalf.filled") { SettingsKit.LookPicker($look) }
+                SettingLine(id: "theme", name: "Theme", detail: "System follows the Mac.", symbol: "circle.lefthalf.filled") { SettingsKit.LookPicker($look) }
                 Hairline()
-                SettingLine(name: "Text size", detail: "The panel, the hover card and this window.", symbol: "textformat.size") { SettingsKit.SizePicker($size) }
+                SettingLine(id: "size", name: "Text size", detail: "The panel, the hover card and this window.", symbol: "textformat.size") { SettingsKit.SizePicker($size) }
             }
         }
     }

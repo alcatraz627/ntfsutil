@@ -4,6 +4,10 @@ Newest first. Versions match `VERSION` and the GitHub release tags.
 
 ## Unreleased
 
+### Added
+- Search in Settings: ⌘F, then the arrows or Return. The setting found is lit.
+- Five text sizes in place of three, also with ⌘+, ⌘− and ⌘0.
+
 ### Changed
 - The app is signed with a certificate, so its permissions stay after an update.
 

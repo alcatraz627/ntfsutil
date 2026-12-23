@@ -43,10 +43,26 @@ public enum SettingsKit {
     }
 
     public enum Size: String, CaseIterable, Identifiable {
-        case small, medium, large
+        case smallest, small, medium, large, largest
         public var id: String { rawValue }
         public var title: String { rawValue.capitalized }
-        var letter: CGFloat { self == .small ? 10 : self == .medium ? 13 : 16 }
+        var letter: CGFloat { switch self { case .smallest: 9; case .small: 11; case .medium: 13; case .large: 15.5; case .largest: 18 } }
+
+        /// The size `by` steps away, or this one at either end.
+        public func moved(_ by: Int) -> Size {
+            let all = Self.allCases
+            return all[min(max(all.firstIndex(of: self)! + by, 0), all.count - 1)]
+        }
+        /// How much text grows from the size the app was drawn at.
+        public func text(drawnAt base: Size = .medium) -> CGFloat { share(1, base) }
+        public func icon(drawnAt base: Size = .medium) -> CGFloat { share(0.8, base) }
+        /// Headings and large figures, which shout when they take the whole step.
+        public func display(drawnAt base: Size = .medium) -> CGFloat { share(0.75, base) }
+        /// Padding, gaps, corners and charts.
+        public func space(drawnAt base: Size = .medium) -> CGFloat { share(0.6, base) }
+        private func share(_ part: CGFloat, _ base: Size) -> CGFloat {
+            pow(1.125, CGFloat(Self.allCases.firstIndex(of: self)! - Self.allCases.firstIndex(of: base)!) * part)
+        }
     }
 
     // MARK: Release notes, read from the changelog in the app
@@ -222,18 +238,21 @@ public enum SettingsKit {
 
     /// The whole window: the header card, the pages and the foot on the
     /// system's sidebar material, and the chosen page beside them. Command and
-    /// a digit picks a page. The window needs a see-through title bar.
+    /// a digit picks a page. With a `search`, a box under the header finds a
+    /// setting on any of them. The window needs a see-through title bar.
     public struct Shell<Icon: View, Back: View, Content: View>: View {
         let facts: Facts, pages: [Page], icon: Icon, back: Back, content: (String) -> Content
+        @ObservedObject private var search: Search
         @Binding var chosen: String
         @Binding var look: Look
         @Binding var size: Size
         @FocusState private var focused: String?
         @Environment(\.settingsKitScale) private var k
 
-        public init(_ facts: Facts, pages: [Page], chosen: Binding<String>, look: Binding<Look>, size: Binding<Size>,
+        public init(_ facts: Facts, pages: [Page], chosen: Binding<String>, look: Binding<Look>, size: Binding<Size>, search: Search? = nil,
                     @ViewBuilder icon: () -> Icon, @ViewBuilder back: () -> Back, @ViewBuilder content: @escaping (String) -> Content) {
             (self.facts, self.pages, self.icon, self.back, self.content) = (facts, pages, icon(), back(), content)
+            self.search = search ?? Search([], pages: [])
             (_chosen, _look, _size) = (chosen, look, size)
         }
 
@@ -241,17 +260,20 @@ public enum SettingsKit {
             HStack(spacing: 0) {
                 VStack(alignment: .leading, spacing: 2 * k) {
                     Header(facts, icon: { icon }, back: { back }).padding(.bottom, 8 * k)
-                    ForEach(Array(pages.enumerated()), id: \.element.id) { i, p in
-                        PageRow(p.title, p.symbol, p.tint, on: p.id == chosen) {
-                            chosen = p.id
-                            if focused != nil { focused = p.id }   // the keyboard ring goes with the page
-                        }
-                            .keyboardShortcut(KeyEquivalent(Character("\(min(i + 1, 9))")), modifiers: .command)
+                    if !search.pages.isEmpty { SearchField(search: search).padding(.bottom, 6 * k) }
+                    if search.isOn { MatchList(search: search) } else {
+                        ForEach(pages) { p in
+                            PageRow(p.title, p.symbol, p.tint, on: p.id == chosen) {
+                                chosen = p.id
+                                if focused != nil { focused = p.id }   // the keyboard ring goes with the page
+                            }
                             .focused($focused, equals: p.id)
+                        }
                     }
                     Spacer(minLength: 8)
                     Foot(look: $look, size: $size)
                 }
+                .background { keys }
                 .padding(.horizontal, 10 * k)
                 .padding(.top, 40)   // clears the window buttons, which do not scale
                 .padding(.bottom, 12 * k)
@@ -262,13 +284,41 @@ public enum SettingsKit {
                 VStack(alignment: .leading, spacing: 0) {
                     Text(pages.first { $0.id == chosen }?.title ?? "").font(.system(size: 18 * k, weight: .semibold))
                         .padding(.horizontal, 20 * k).padding(.top, 40)
-                    content(chosen).id(chosen).transition(.opacity)
+                    content(chosen).id(chosen).transition(.opacity).finds(search)
                 }
                 .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
                 .background(Color(nsColor: .windowBackgroundColor))
                 .animation(SettingsKit.still ? nil : SettingsKit.fast, value: chosen)
             }
             .ignoresSafeArea(.container, edges: .top)
+            .task(id: search.mark) { if let p = search.current?.page { chosen = p } }
+        }
+
+        /// They work while the matches are in the place of the pages too.
+        private var keys: some View {
+            ZStack {
+                ForEach(Array(pages.prefix(9).enumerated()), id: \.element.id) { i, p in
+                    Button("") { search.clear(); chosen = p.id }.keyboardShortcut(KeyEquivalent(Character("\(i + 1)")), modifiers: .command)
+                }
+                SizeKeys(size: $size)
+                if !search.pages.isEmpty { SearchKeys(search: search) {} }
+            }
+            .opacity(0).focusable(false).accessibilityHidden(true)
+        }
+    }
+
+    /// Command plus and minus step through the sizes, and Command 0 goes back
+    /// to medium.
+    struct SizeKeys: View {
+        @Binding var size: Size
+        var body: some View {
+            Group {
+                Button("") { size = size.moved(1) }.keyboardShortcut("=", modifiers: .command)
+                Button("") { size = size.moved(1) }.keyboardShortcut("+", modifiers: .command)
+                Button("") { size = size.moved(-1) }.keyboardShortcut("-", modifiers: .command)
+                Button("") { size = .medium }.keyboardShortcut("0", modifiers: .command)
+            }
+            .opacity(0).focusable(false).accessibilityHidden(true)
         }
     }
 
@@ -279,20 +329,21 @@ public enum SettingsKit {
         @Environment(\.settingsKitScale) private var k
         public init(look: Binding<Look>, size: Binding<Size>) { (_look, _size) = (look, size) }
         public var body: some View {
-            HStack(spacing: 8 * k) {
-                LookPicker($look)
-                Spacer(minLength: 0)
-                SizePicker($size)
+            VStack(spacing: 6 * k) {
+                SizePicker($size, wide: true)
+                LookPicker($look, wide: true)
             }
         }
     }
 
     public struct LookPicker: View {
         @Binding var look: Look
+        let wide: Bool
         @Environment(\.settingsKitScale) private var k
-        public init(_ look: Binding<Look>) { _look = look }
+        /// `wide` fills the space there is.
+        public init(_ look: Binding<Look>, wide: Bool = false) { (_look, self.wide) = (look, wide) }
         public var body: some View {
-            Strip(all: Look.allCases, chosen: $look, hint: { $0 == .system ? "Follow the Mac's theme" : "\($0.title) theme" }) {
+            Strip(all: Look.allCases, chosen: $look, wide: wide, hint: { $0 == .system ? "Follow the Mac's theme" : "\($0.title) theme" }) {
                 Image(systemName: $0.symbol).font(.system(size: 11 * k, weight: .semibold))
             }
         }
@@ -301,9 +352,10 @@ public enum SettingsKit {
     public struct SizePicker: View {
         @Binding var size: Size
         @Environment(\.settingsKitScale) private var k
-        public init(_ size: Binding<Size>) { _size = size }
+        let wide: Bool
+        public init(_ size: Binding<Size>, wide: Bool = false) { (_size, self.wide) = (size, wide) }
         public var body: some View {
-            Strip(all: Size.allCases, chosen: $size, hint: { "\($0.title) text" }) {
+            Strip(all: Size.allCases, chosen: $size, wide: wide, cell: 22, hint: { "\($0.title) text" }) {
                 Text("A").font(.system(size: $0.letter * k, weight: .semibold))
             }
         }
@@ -313,6 +365,7 @@ public enum SettingsKit {
     struct Strip<ID: Hashable & Identifiable, Face: View>: View {
         let all: [ID]
         @Binding var chosen: ID
+        var wide = false, cell: CGFloat = 26
         let hint: (ID) -> String
         @ViewBuilder let face: (ID) -> Face
         @State private var over: ID?
@@ -324,7 +377,7 @@ public enum SettingsKit {
                     let on = one == chosen
                     Button { chosen = one } label: {
                         face(one).foregroundStyle(on ? Color.accentColor : Color.secondary)
-                            .frame(width: 26 * k, height: 22 * k)
+                            .frame(minWidth: cell * k, maxWidth: wide ? .infinity : cell * k).frame(height: 22 * k)
                             .background {
                                 let r = RoundedRectangle(cornerRadius: 5 * k, style: .continuous)
                                 if on { r.fill(Color.accentColor.opacity(0.22)).matchedGeometryEffect(id: "lit", in: place) }
@@ -341,7 +394,7 @@ public enum SettingsKit {
             }
             .padding(2 * k)
             .background(RoundedRectangle(cornerRadius: 7 * k, style: .continuous).fill(Color.primary.opacity(0.06)))
-            .fixedSize()
+            .fixedSize(horizontal: !wide, vertical: true)
             .animation(SettingsKit.still ? nil : SettingsKit.slow, value: chosen)
         }
         private func hover(_ one: ID, _ inside: Bool) {

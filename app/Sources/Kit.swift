@@ -11,18 +11,15 @@ import SwiftUI
 
 // ── Size ────────────────────────────────────────────────────────────────────
 
-/// How big everything is drawn: Small for a laptop, Medium for a wide monitor,
-/// Large for a screen share. Text grows most, icons a little less, and inputs
+/// How big everything is drawn, in five steps from the Small it was drawn at:
+/// Medium for a wide monitor, Large for a screen share. Text grows most, icons a little less, and inputs
 /// and spacing least, so a control never looks swollen beside its label.
 enum UISize: String, CaseIterable {
-    case sm, md, lg
+    case xs, sm, md, lg, xl
 
-    var title: String {
-        switch self { case .sm: return "Small"; case .md: return "Medium"; case .lg: return "Large" }
-    }
-    var text: CGFloat { switch self { case .sm: return 1; case .md: return 1.18; case .lg: return 1.36 } }
-    var icon: CGFloat { 1 + (text - 1) * 0.85 }
-    var control: CGFloat { 1 + (text - 1) * 0.6 }
+    var text: CGFloat { kit.text(drawnAt: .small) }
+    var icon: CGFloat { kit.icon(drawnAt: .small) }
+    var control: CGFloat { kit.space(drawnAt: .small) }
 }
 
 final class UIScale: ObservableObject {

@@ -27,7 +27,7 @@ enum Snapshot {
         case "activity": state.tab = .activity; content = AnyView(manager(co, state))
         case "setup": state.tab = .setup; content = AnyView(manager(co, state))
         case _ where view.hasPrefix("settings-"):
-            state.place = String(view.dropFirst(9)); content = AnyView(manager(co, state).frame(height: sw(640)))
+            state.place = String(view.dropFirst(9)); content = AnyView(manager(co, state, height: sw(640)))
         default: state.tab = .drives; content = AnyView(manager(co, state))
         }
         let host = NSHostingView(rootView: content.background(Color(nsColor: .windowBackgroundColor)))
@@ -44,11 +44,11 @@ enum Snapshot {
     }
 
     /// The manager at its natural height for the content, so nothing is cut off in a picture.
-    private static func manager(_ co: Coordinator, _ state: ManagerState) -> some View {
+    private static func manager(_ co: Coordinator, _ state: ManagerState, height: CGFloat? = nil) -> some View {
         VStack(alignment: .leading, spacing: 0) {
             ManagerView(co: co, state: state, installCommand: "bash ~/Code/Personal/ntfsutil/ntfsutil.sh install-helper",
                         loginItemInstalled: co.setup.helperInstalled)
-                .frame(width: sw(680), height: sc(state.tab == .drives ? 560 : 800))
+                .frame(width: sw(680), height: height ?? sc(state.tab == .drives ? 560 : 800))
         }
     }
 }
