@@ -2,7 +2,7 @@
 
 Newest first. Versions match `VERSION` and the GitHub release tags.
 
-## Unreleased
+## 1.7.0 (2026-12-24)
 
 ### Fixed
 - The line at the top says the worst thing true of any drive, in its colour, and names the drive. A drive that has stopped answering, or an eject that was refused, no longer sits under a green "writable". The icon, the lights and the widget follow it.
