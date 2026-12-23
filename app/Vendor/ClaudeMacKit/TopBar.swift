@@ -203,15 +203,18 @@ extension SettingsKit {
     /// without sys-monitor, which measures it.
     public struct CostChip: View {
         let open: () -> Void
-        @State private var cost = CostChip.read()
         @State private var over = false
         @Environment(\.settingsKitScale) private var k
         public init(open: @escaping () -> Void) { self.open = open }
 
-        public static func read() -> AppCost? { Bundle.main.bundleIdentifier.flatMap { AppCost.Sheet.read()?[$0] } }
+        /// Where the figure comes from; a test gives its own.
+        nonisolated(unsafe) static var source: @Sendable () -> AppCost? = { read() }
+        /// The last answer. Used on the main thread only.
+        nonisolated(unsafe) static var known: AppCost?
+        public nonisolated static func read() -> AppCost? { Bundle.main.bundleIdentifier.flatMap { AppCost.Sheet.read()?[$0] } }
 
         public var body: some View {
-            Group {
+            WithCost { cost in
                 if let c = cost {
                     Button(action: open) {
                         HStack(spacing: 5 * k) {
@@ -230,19 +233,35 @@ extension SettingsKit {
                     .fixedSize()
                 }
             }
-            // Asks again only while it is on screen.
-            .task {
+        }
+    }
+
+    /// Gives its content what this app costs, and asks again each minute while it is
+    /// on screen. The file is read away from the main thread, so a slow disk holds
+    /// up no window; until it answers, the content has the last figure known.
+    struct WithCost<Content: View>: View {
+        let content: (AppCost?) -> Content
+        @State private var cost = CostChip.known
+        init(@ViewBuilder content: @escaping (AppCost?) -> Content) { self.content = content }
+
+        var body: some View {
+            // A stack is there even when its content is not, so it still asks.
+            ZStack { content(cost) }.task {
                 while !Task.isCancelled {
+                    let ask = CostChip.source
+                    cost = await Task.detached { ask() }.value
+                    CostChip.known = cost
                     try? await Task.sleep(nanoseconds: 60_000_000_000)
-                    cost = Self.read()
                 }
             }
         }
     }
 
     /// The day by hour, for the About page: how much of a core the app took.
+    /// An app with its own cards passes `card: false` and puts it in one of them.
     struct CostDay: View {
         let cost: AppCost
+        var card = true
         @State private var over: Int?
         @Environment(\.settingsKitScale) private var k
 
@@ -269,9 +288,15 @@ extension SettingsKit {
                 }
                 .frame(height: 40 * k)
             }
-            .padding(12 * k).modifier(Surface())
+            .padding(12 * k)
+            .modifier(Card(on: card))
             .accessibilityElement(children: .ignore)
             .accessibilityLabel("Processor use over the past day, \(AppCost.percent(cost.day)) of one core on average")
+        }
+
+        private struct Card: ViewModifier {
+            let on: Bool
+            func body(content: Content) -> some View { if on { content.modifier(Surface()) } else { content } }
         }
 
         private func line(_ i: Int) -> String {
