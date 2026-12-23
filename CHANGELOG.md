@@ -4,6 +4,9 @@ Newest first. Versions match `VERSION` and the GitHub release tags.
 
 ## Unreleased
 
+### Changed
+- The app is signed with a certificate, so its permissions stay after an update.
+
 ## 1.5.1 (2026-12-23)
 
 ### Fixed

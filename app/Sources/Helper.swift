@@ -165,16 +165,7 @@ enum LocalProbe {
 
     /// Is an ntfs-3g process serving this device or image?
     static func driverRunning(node: String) -> Bool {
-        let p = Process()
-        p.executableURL = URL(fileURLWithPath: "/bin/ps")
-        p.arguments = ["-axo", "args="]
-        let pipe = Pipe()
-        p.standardOutput = pipe
-        p.standardError = FileHandle.nullDevice
-        guard (try? p.run()) != nil else { return false }
-        let out = String(data: pipe.fileHandleForReading.readDataToEndOfFile(), encoding: .utf8) ?? ""
-        p.waitUntilExit()
-        return serves(node, in: out)
+        serves(node, in: KitCommand.run("/bin/ps", ["-axo", "args="], limit: 10).text)
     }
 
     /// The same look, off the main thread. The watchdog asks this once per drive

@@ -22,15 +22,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
     private var widget: DesktopWidget?
     private var timer: Timer?
     private var watching: Set<AnyCancellable> = []
-    private var lockFD: Int32 = -1
     /// Set when macOS has said it is shutting down, restarting or logging out.
     private var systemIsLeaving = false
     private var quitConfirmed = false
 
     func applicationDidFinishLaunching(_ note: Notification) {
-        guard takeSingleInstanceLock() else {
-            // Another copy is already in the menu bar. Ask it to show itself and leave.
-            DistributedNotificationCenter.default().postNotificationName(.init("io.github.alcatraz627.ntfsutil.show"), object: nil, deliverImmediately: true)
+        // Only one copy may run: two would each try to mount the same drive.
+        guard SingleInstance.claim(in: Store.defaultDir) else {
             NSApp.terminate(nil)
             return
         }
@@ -41,9 +39,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
         LookStore.shared.look.apply()
         AppMenu.install(appName: "NTFSUtil", settings: (self, #selector(openSettings)))
 
-        DistributedNotificationCenter.default().addObserver(forName: .init("io.github.alcatraz627.ntfsutil.show"), object: nil, queue: .main) { [weak self] _ in
-            Task { @MainActor in self?.showManager(.drives) }
-        }
+        SingleInstance.whenAsked { [weak self] in self?.showManager(.drives) }
         NSWorkspace.shared.notificationCenter.addObserver(forName: NSWorkspace.willPowerOffNotification, object: nil, queue: .main) { [weak self] _ in
             Task { @MainActor in self?.systemIsLeaving = true }
         }
@@ -182,13 +178,5 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
         content.title = title
         content.body = body
         UNUserNotificationCenter.current().add(UNNotificationRequest(identifier: UUID().uuidString, content: content, trigger: nil))
-    }
-
-    /// Only one copy may run: two would each try to mount the same drive.
-    private func takeSingleInstanceLock() -> Bool {
-        try? FileManager.default.createDirectory(at: Store.defaultDir, withIntermediateDirectories: true)
-        lockFD = open(Store.defaultDir.appendingPathComponent("app.lock").path, O_CREAT | O_RDWR, 0o600)
-        guard lockFD >= 0 else { return true }
-        return flock(lockFD, LOCK_EX | LOCK_NB) == 0
     }
 }
