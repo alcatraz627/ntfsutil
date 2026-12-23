@@ -299,6 +299,7 @@ func probeScreens() -> [String] {
     check("header: a drive that stopped answering is what it says, in red", top([made(writable) { $0.unresponsive = true }]), "bad: Elements not responding")
     check("header: that outranks another drive being mounted", top([made(writable) { $0.unresponsive = true }, made(.mounting, "Media")]), "bad: Elements not responding")
     check("header: an eject that was refused is not under a green line", top([made(writable) { $0.failure = "Files are open" }]), "bad: Elements needs attention")
+    check("header: a drive unmounted but still writing is not a calm one", top([made(.unmounting) { $0.failure = "Do not unplug it yet." }]), "bad: Elements needs attention")
     check("header: one troubled drive of two is named", top([made(writable), made(.readOnly(.hibernated), "Media")]), "caution: Media needs attention")
     check("header: two troubled drives are counted, in the worse colour", top([made(.readOnly(.hibernated)), made(.readOnly(.unclosedSession), "Media")]), "bad: 2 drives need attention")
     check("header: an ejected drive is safe to unplug", top([made(.safeToUnplug)]), "good: Safe to unplug")

@@ -338,6 +338,7 @@ final class Coordinator: ObservableObject {
         }
         guard var now = drive(id), begin(id) else { return }
         now.phase = .unmounting
+        now.failure = nil
         now.startWork("Ejecting", limit: Self.ejectLimit)
         put(now)
         let r = await ops.eject(wholeDisk: d.facts.wholeDisk)

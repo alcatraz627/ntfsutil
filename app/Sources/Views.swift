@@ -47,7 +47,7 @@ extension Drive {
 
     /// The worst thing true of the drive, which is what the header and the
     /// lights show. An action that failed counts until it is dismissed.
-    var health: Tone { inMotion ? .caution : failure != nil ? .bad : chip.tone }
+    var health: Tone { failure != nil ? .bad : inMotion ? .caution : chip.tone }
 
     /// The drive's name where there is little room, or "1 drive" for a long one.
     var shortName: String { facts.displayName.count > 20 ? "1 drive" : facts.displayName }
@@ -277,7 +277,7 @@ struct StatusLine: View {
         }
     }
 
-    private var troubled: [Drive] { co.drives.filter { !$0.inMotion && ($0.health == .bad || $0.health == .caution) } }
+    private var troubled: [Drive] { co.drives.filter { $0.health == .bad || ($0.health == .caution && !$0.inMotion) } }
 
     /// Which drive needs the owner, or how many do. One that has stopped answering is said first.
     private var trouble: String {
@@ -717,7 +717,7 @@ struct ManagerView: View {
 
     private var map: some View {
         let full = co.drives.compactMap { d in d.freeBytes.map { 1 - Double($0) / Double(max(d.facts.sizeBytes, 1)) } }.max()
-        return BlockMap(full: full, working: co.overall == .working)
+        return BlockMap(full: full, working: co.drives.contains(where: \.inMotion))
     }
 }
 
