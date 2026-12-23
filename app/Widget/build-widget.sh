@@ -20,5 +20,9 @@ W_SOURCES=("$ROOT/Widget/DrivesWidget.swift" "$ROOT/Sources/DriveState.swift" "$
 if [ "${1:-}" = "--preview" ]; then
   widget_preview "${2:?a folder}" "$ROOT/Widget/Preview.swift"
 else
-  widget_build "${1:?the path to an .app}"
+  # Half a widget breaks the app's signature, so a failed build leaves none.
+  widget_build "${1:?the path to an .app}" || {
+    trash "$1/Contents/PlugIns" 2>/dev/null || rm -rf "$1/Contents/PlugIns"
+    exit 1
+  }
 fi

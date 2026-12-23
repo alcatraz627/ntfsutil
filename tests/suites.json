@@ -7,7 +7,7 @@
    "set": "core",
    "count": "(\\d+) passed",
    "alone": true,
-   "proves": "every rule about when a drive may be written to"
+   "proves": "every rule about when a drive may be written to, and what the window and the widget say"
   },
   {
    "name": "scenarios",
@@ -45,6 +45,18 @@
    ],
    "alone": true,
    "proves": "the commands people type still answer as they did"
+  },
+  {
+   "name": "widget",
+   "run": "bash tests/widget-build.sh",
+   "set": "widget",
+   "when": [
+    "app/Widget/*",
+    "app/Vendor/ClaudeMacWidget/*",
+    "tests/widget-build.sh"
+   ],
+   "count": "(\\d+) passed",
+   "proves": "a widget that cannot be built leaves the app whole and signed"
   },
   {
    "name": "hands",
@@ -96,6 +108,20 @@
    "file": "app/Sources/Engine.swift",
    "find": "case .writable, .mounting, .unmounting: return true",
    "replace": "case .writable, .mounting, .unmounting: return false",
+   "suite": "engine"
+  },
+  {
+   "name": "the widget stops saying safe to unplug by itself",
+   "file": "app/Sources/DriveState.swift",
+   "find": "return [(now, self), (now.addingTimeInterval(Self.safeFor), later)]",
+   "replace": "later.tone = 0; return [(now, self)]",
+   "suite": "engine"
+  },
+  {
+   "name": "Settings promises no writing before setup is done",
+   "file": "app/Sources/SettingsPages.swift",
+   "find": "paused: paused, setup: setup)",
+   "replace": "paused: paused)",
    "suite": "engine"
   },
   {

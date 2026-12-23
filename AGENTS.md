@@ -27,9 +27,10 @@ bash ntfsutil.sh app install           # build, install to ~/Applications, start
 bash tests/helper.sh                   # the root helper, in dev mode on image files
 bash tests/cli-parity.sh               # the CLI
 bash tests/scenarios.sh                # scripted situations through the real coordinator
+bash tests/widget-build.sh             # a widget that cannot be built leaves the app whole
 bash tests/live-app.sh                 # the real app against real disk events (stop the app first)
 python3 ~/.claude/scripts/suites/suites.py changed   # core, and what your files call for; `breaks` tests the tests (tests/suites.json)
-app/build/NTFSUtil.app/Contents/MacOS/NTFSUtil --probe-engine     # the decision table
+app/build/NTFSUtil.app/Contents/MacOS/NTFSUtil --probe-engine     # the decision table, and what the window and widget say
 app/build/NTFSUtil.app/Contents/MacOS/NTFSUtil --snapshot out.png --fixture <name> --view menu|hover|drives|activity|setup|settings-<page> [--light]
 ```
 
