@@ -27,8 +27,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
     private var quitConfirmed = false
 
     func applicationDidFinishLaunching(_ note: Notification) {
-        // Only one copy may run: two would each try to mount the same drive.
-        guard SingleInstance.claim(in: Store.defaultDir) else {
+        guard Self.isOnlyCopy(in: Store.defaultDir) else {
             NSApp.terminate(nil)
             return
         }
@@ -54,6 +53,16 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
         timer = Timer.scheduledTimer(withTimeInterval: 15, repeats: true) { [weak self] _ in
             Task { @MainActor in await self?.co.tick() }
         }
+    }
+
+    /// Only one copy may run: two would each try to mount the same drive. A copy
+    /// from before 1.6 holds a lock of another name, so that one is taken too.
+    static func isOnlyCopy(in dir: URL, id: String = SingleInstance.bundleID) -> Bool {
+        guard SingleInstance.claim(in: dir, id: id) else { return false }
+        // Never closed: it is held until the app ends.
+        guard case .taken = SingleInstance.lock(dir.appendingPathComponent("app.lock").path) else { return true }
+        DistributedNotificationCenter.default().postNotificationName(SingleInstance.notice(id), object: nil, userInfo: nil, deliverImmediately: true)
+        return false
     }
 
     private func startWatching() {

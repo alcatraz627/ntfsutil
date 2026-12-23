@@ -245,5 +245,13 @@ func probeScreens() -> [String] {
     check("no drive connected: an ignored one is not named", co.awayDrives.map(\.label), ["Elements"])
     co.setDefaultRule(.readWrite)
     check("a new default is at once the rule of a drive without its own", [co.knownDrives.first { $0.serial == "1" }?.rule, co.drives[0].rule], [.readWrite, .readWrite])
+
+    let old = dir.appendingPathComponent("app.lock").path
+    if case .mine(let fd) = SingleInstance.lock(old) {
+        check("one copy: a version with the old lock counts as running", AppDelegate.isOnlyCopy(in: dir, id: "ntfsutil-probe"), false)
+        close(fd)
+    }
+    SingleInstance.release()
+    check("one copy: with neither lock taken it starts", AppDelegate.isOnlyCopy(in: dir, id: "ntfsutil-probe"), true)
     return lines
 }
