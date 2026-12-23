@@ -328,6 +328,9 @@ func probeScreens() -> [String] {
     co.forget(serial: serial)
     check("forgetting a drive that is in shows the rule it now has", co.drives[0].rule, .readWrite)
 
+    func typed(_ keys: String) -> String { KitCommand.run("/bin/zsh", ["-c", TerminalCommand.script("printf ran")], limit: 10, input: Data(keys.utf8)).text }
+    check("setup: the command runs after Return, and not when the window is closed", [typed("\n").hasSuffix("ran"), typed("").hasSuffix("ran")], [true, false])
+
     let old = dir.appendingPathComponent("app.lock").path
     if case .mine(let fd) = SingleInstance.lock(old) {
         check("one copy: a version with the old lock counts as running", AppDelegate.isOnlyCopy(in: dir, id: "ntfsutil-probe"), false)

@@ -139,6 +139,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
         managerState.place = page
     }
 
+    /// Setup is finished in Terminal, so coming back to the window looks for it again.
+    func windowDidBecomeKey(_ notification: Notification) {
+        guard co.setupChecked, co.helperLate || !co.setup.ready else { return }
+        let was = co.setup.ready
+        Task { await co.refreshSetup(); if !was { await co.reconsiderBlocked() } }
+    }
+
     func windowWillClose(_ notification: Notification) {
         // Back to a menu-bar-only app, with no Dock icon.
         DockPresence.windowClosed()

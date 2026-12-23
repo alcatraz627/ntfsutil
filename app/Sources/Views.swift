@@ -979,46 +979,137 @@ extension Activity.Kind {
     }
 }
 
-struct ActivityTab: View {
-    @ObservedObject var co: Coordinator
+/// Which events the log shows.
+enum ActivityFilter: String, CaseIterable {
+    case all = "All", warnings = "Warnings", errors = "Errors"
+    func shows(_ a: Activity) -> Bool {
+        switch self { case .all: return true; case .warnings: return a.kind == .caution; case .errors: return a.kind == .bad }
+    }
+    var symbol: String { switch self { case .all: return "list.bullet"; case .warnings: return "exclamationmark.circle"; case .errors: return "exclamationmark.triangle" } }
+}
+
+extension Activity {
     private static let stamp: DateFormatter = {
         let f = DateFormatter(); f.dateFormat = "d MMM HH:mm:ss"; return f
     }()
+    var when: String { Self.stamp.string(from: at) }
+    /// The whole event on one line, for the clipboard.
+    var line: String { "\(when)\t\(drive)\t\(text)" }
+}
+
+private func copyText(_ text: String) {
+    NSPasteboard.general.clearContents()
+    NSPasteboard.general.setString(text, forType: .string)
+}
+
+struct ActivityTab: View {
+    @ObservedObject var co: Coordinator
+    @State private var filter = ActivityFilter.all
+    /// Only this drive's events, or every drive's.
+    @State private var only: String?
 
     var body: some View {
         if co.activity.isEmpty {
             Text("Nothing has happened yet. Every mount, unmount and refusal is listed here with its reason.")
                 .font(PT.label).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true).padding(.vertical, sc(24))
         } else {
-            HStack {
-                Text("Newest first. The last \(Store.activityLimit) events are kept.").font(PT.caption).foregroundStyle(.secondary)
-                Spacer()
-                KitButton(title: "Copy all", symbol: "doc.on.doc", help: "Copy the whole log") {
-                    let text = co.activity.map { "\(Self.stamp.string(from: $0.at))\t\($0.drive)\t\($0.text)" }.joined(separator: "\n")
-                    NSPasteboard.general.clearContents()
-                    NSPasteboard.general.setString(text, forType: .string)
+            let mine = co.activity.filter { only == nil || $0.drive == only }
+            let shown = mine.filter(filter.shows)
+            HStack(spacing: sc(4)) {
+                ForEach(ActivityFilter.allCases, id: \.self) { f in
+                    KitButton(title: "\(f.rawValue)  \(mine.filter(f.shows).count)", symbol: f.symbol, shade: f == filter) { filter = f }
+                        .accessibilityAddTraits(f == filter ? .isSelected : [])
                 }
+                Menu {
+                    Button("All drives") { only = nil }
+                    ForEach(Set(co.activity.map(\.drive)).sorted(), id: \.self) { d in Button(d) { only = d } }
+                } label: {
+                    Text("\(only ?? "All drives")  \(Image(systemName: "chevron.up.chevron.down"))").font(PT.label)
+                }
+                .menuStyle(.borderlessButton).menuIndicator(.hidden).fixedSize().padding(.leading, sc(6))
+                .tip("Show one drive's events")
+                Spacer(minLength: 0)
+                KitButton(title: shown.count == co.activity.count ? "Copy all" : "Copy shown", symbol: "doc.on.doc", help: "Copy the events listed here") {
+                    copyText(shown.map(\.line).joined(separator: "\n"))
+                }
+                .environment(\.disabledReason, "Nothing to copy").disabled(shown.isEmpty)
             }
-            VStack(alignment: .leading, spacing: 0) {
-                ForEach(Array(co.activity.enumerated()), id: \.element.id) { i, a in
-                    if i > 0 { Hairline() }
-                    HStack(alignment: .firstTextBaseline, spacing: sc(10)) {
-                        Circle().fill(tone(a.kind).color).frame(width: si(7), height: si(7))
-                            .tip(a.kind.words).accessibilityLabel(a.kind.words)
-                        Text(Self.stamp.string(from: a.at)).font(PT.mono).foregroundStyle(.secondary).frame(width: sw(104), alignment: .leading)
-                        Text(a.drive).font(PT.strong).frame(width: sw(96), alignment: .leading).fixedSize(horizontal: false, vertical: true)
-                        Text(a.text).font(PT.label).textSelection(.enabled).fixedSize(horizontal: false, vertical: true)
-                        Spacer(minLength: 0)
-                    }
-                    .padding(.horizontal, sc(10)).padding(.vertical, PT.rowV)
+            if shown.isEmpty {
+                Text(filter == .errors ? "No errors" : filter == .warnings ? "No warnings" : "No events")
+                    .font(PT.label).foregroundStyle(.secondary).padding(.vertical, sc(16))
+            }
+            LazyVStack(alignment: .leading, spacing: 0) {
+                ForEach(shown) { a in
+                    if a.id != shown.first?.id { Hairline() }
+                    ActivityRow(event: a)
                 }
             }
             .background(RoundedRectangle(cornerRadius: PT.radius).fill(Color.primary.opacity(0.045)))
+            Text("Newest first. The last \(Store.activityLimit) events are kept.").font(PT.caption).foregroundStyle(.secondary)
         }
     }
+}
 
-    private func tone(_ k: Activity.Kind) -> Tone {
-        switch k { case .good: return .good; case .caution: return .caution; case .bad: return .bad; case .info: return .quiet }
+/// One event. A failure has a red symbol and heavier words, so it is found by
+/// eye. The copy button is there while the pointer is on the row.
+private struct ActivityRow: View {
+    let event: Activity
+    @State private var over = false
+    @State private var copied = false
+
+    var body: some View {
+        HStack(alignment: .firstTextBaseline, spacing: sc(10)) {
+            mark.frame(width: si(13)).tip(event.kind.words).accessibilityLabel(event.kind.words)
+            Text(event.when).font(PT.mono).foregroundStyle(.secondary).frame(width: sw(104), alignment: .leading)
+            Text(event.drive).font(PT.strong).frame(width: sw(88), alignment: .leading).fixedSize(horizontal: false, vertical: true)
+            Text(event.text).font(event.kind == .bad ? PT.strong : PT.label).textSelection(.enabled).fixedSize(horizontal: false, vertical: true)
+            Spacer(minLength: 0)
+        }
+        .padding(.leading, sc(10)).padding(.trailing, sc(34)).padding(.vertical, PT.rowV)
+        .background(Color.primary.opacity(over ? 0.04 : 0))
+        .overlay(alignment: .topTrailing) {
+            IconButton(symbol: copied ? "checkmark" : "doc.on.doc", label: "Copy this event", help: copied ? "Copied" : "Copy this event") {
+                copyText(event.line)
+                copied = true
+            }
+            .opacity(over ? 1 : 0).padding(.top, sc(3)).padding(.trailing, sc(6))
+        }
+        .onHover { over = $0; if !$0 { copied = false } }
+    }
+
+    @ViewBuilder private var mark: some View {
+        switch event.kind {
+        case .bad: Image(systemName: "exclamationmark.triangle.fill").font(.kitIcon(11)).foregroundStyle(Tone.bad.color)
+        case .caution: Image(systemName: "exclamationmark.circle.fill").font(.kitIcon(11)).foregroundStyle(Tone.caution.color)
+        case .good, .info: Circle().fill(event.kind == .good ? Tone.good.color : Tone.quiet.color).frame(width: si(7), height: si(7))
+        }
+    }
+}
+
+/// Hands a command to Terminal, where it is shown and waits for Return. Nothing
+/// runs until the owner presses it, and sudo asks for the password there.
+enum TerminalCommand {
+    static func script(_ command: String) -> String {
+        """
+        #!/bin/zsh
+        cat <<'NTFSUTIL_COMMAND'
+        NTFSUtil setup. The command:
+
+          \(command)
+
+        NTFSUTIL_COMMAND
+        read -r "?Press Return to run it, or close this window. " || exit 1
+        \(command)
+
+        """
+    }
+
+    static func open(_ command: String) {
+        let file = FileManager.default.temporaryDirectory.appendingPathComponent("ntfsutil-setup.command")
+        guard let terminal = NSWorkspace.shared.urlForApplication(withBundleIdentifier: "com.apple.Terminal"),
+              (try? script(command).write(to: file, atomically: true, encoding: .utf8)) != nil,
+              (try? FileManager.default.setAttributes([.posixPermissions: 0o700], ofItemAtPath: file.path)) != nil else { return }
+        NSWorkspace.shared.open([file], withApplicationAt: terminal, configuration: NSWorkspace.OpenConfiguration())
     }
 }
 
@@ -1027,14 +1118,14 @@ struct SetupTab: View {
     let installCommand: String
     let loginItemInstalled: Bool
     @State private var copied = false
+    private static let helperAbout = "Mounts and checks drives and tests the driver, with administrator access."
 
     var body: some View {
         Card(title: "This Mac", symbol: "desktopcomputer") {
             if co.setupChecked {
-                row("Helper", helperValue, helperTone,
-                    "The one part that runs as root. It mounts and unmounts external NTFS drives and nothing else.")
+                row("Helper", helperValue, helperTone, Self.helperAbout)
             } else {
-                pendingRow("Helper", "The one part that runs as root. It mounts and unmounts external NTFS drives and nothing else.")
+                pendingRow("Helper", Self.helperAbout)
             }
             if co.helperLate {
                 HStack(spacing: sc(8)) {
@@ -1047,13 +1138,15 @@ struct SetupTab: View {
             } else if co.setupChecked && (!co.setup.helperInstalled || !co.setup.versionMatches) {
                 VStack(alignment: .leading, spacing: sc(6)) {
                     Text("Run this once in Terminal. It asks for your password one time.").font(PT.caption).foregroundStyle(.secondary)
-                    HStack(spacing: sc(8)) {
-                        Text(installCommand).font(PT.mono).textSelection(.enabled).fixedSize(horizontal: false, vertical: true)
-                            .padding(sc(8)).frame(maxWidth: .infinity, alignment: .leading)
-                            .background(RoundedRectangle(cornerRadius: sc(6)).fill(Color.primary.opacity(0.07)))
+                    Text(installCommand).font(PT.mono).textSelection(.enabled).fixedSize(horizontal: false, vertical: true)
+                        .padding(sc(8)).frame(maxWidth: .infinity, alignment: .leading)
+                        .background(RoundedRectangle(cornerRadius: sc(6)).fill(Color.primary.opacity(0.07)))
+                    HStack(spacing: sc(6)) {
+                        KitButton(title: "Open in Terminal", symbol: "terminal", help: "The command waits there for Return", shade: true) {
+                            TerminalCommand.open(installCommand)
+                        }
                         KitButton(title: copied ? "Copied" : "Copy", symbol: copied ? "checkmark" : "doc.on.doc", help: "Copy the command") {
-                            NSPasteboard.general.clearContents()
-                            NSPasteboard.general.setString(installCommand, forType: .string)
+                            copyText(installCommand)
                             copied = true
                         }
                         checkAgain
@@ -1083,7 +1176,7 @@ struct SetupTab: View {
                     } else {
                         StateChip(text: co.setup.driverProven ? "Passed \(co.setupDetail.provenAt ?? "")" : "Not passed",
                                   tone: !co.setup.helperInstalled ? .quiet : (co.setup.driverProven ? .good : .caution))
-                        KitButton(title: "Run self-test", symbol: "checkmark.seal", help: "Test the driver on a temporary file") { Task { await co.runSelfTest() } }
+                        KitButton(title: "Run self-test", symbol: "checkmark.seal", help: "Test the driver on a temporary file", shade: true) { Task { await co.runSelfTest() } }
                             .environment(\.disabledReason, co.helperLate ? "The helper has not answered yet" : "Install the helper first")
                             .disabled(!co.setup.helperInstalled)
                     }
