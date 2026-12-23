@@ -36,7 +36,9 @@ final class StatusController: NSObject {
     private let menuPanel = HangingPanel(interactive: true)
     private let hoverPanel = HangingPanel(interactive: false)
     private lazy var outside = OutsideClick(icon: statusItem) { [weak self] in
-        MainActor.assumeIsolated { self?.closeMenu() }
+        // A question asked from the panel is a window of its own, and closing the
+        // panel under it would lose the answer.
+        MainActor.assumeIsolated { if self?.menuPanel.attachedSheet == nil { self?.closeMenu() } }
     }
     private var hoverWork: DispatchWorkItem?
     private var watching: Set<AnyCancellable> = []
