@@ -2,6 +2,11 @@
 
 Newest first. Versions match `VERSION` and the GitHub release tags.
 
+## 1.8.1 (2026-12-26)
+
+### Fixed
+- A large drive is mounted for writing as it is plugged in. NTFSUtil looked while macOS was still mounting it, and said "The drive could not be read". It now waits for macOS to finish.
+
 ## 1.8.0 (2026-12-26)
 
 Run `ntfsutil install-helper` once after updating. The part that runs as root changed.

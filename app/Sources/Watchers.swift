@@ -58,16 +58,28 @@ final class DiskWatcher {
         // act on a half-arrived drive, so wait and read the facts again.
         pending[f.diskID]?.cancel()
         if !atLaunch { onSeen(f) }
+        settle(f.diskID, atLaunch, after: atLaunch ? 0.3 : 1.5, waited: 0)
+    }
+
+    private func settle(_ id: String, _ atLaunch: Bool, after: TimeInterval, waited: TimeInterval) {
         let work = DispatchWorkItem { [weak self] in
             guard let self else { return }
-            self.pending[f.diskID] = nil
+            self.pending[id] = nil
             // Gone, or no longer NTFS, by the time it settled.
-            guard let fresh = self.facts(for: f.diskID) else { self.onSeenGone(f.diskID); return }
+            guard let fresh = self.facts(for: id) else { self.onSeenGone(id); return }
+            let total = waited + after
+            guard Self.settled(fresh, waited: total) || waited == 0 && LocalProbe.driverRunning(node: "/dev/\(id)") else {
+                return self.settle(id, atLaunch, after: 0.5, waited: total)
+            }
             self.onAppear(fresh, atLaunch)
         }
-        pending[f.diskID] = work
-        DispatchQueue.main.asyncAfter(deadline: .now() + (atLaunch ? 0.3 : 1.5), execute: work)
+        pending[id] = work
+        DispatchQueue.main.asyncAfter(deadline: .now() + after, execute: work)
     }
+
+    /// macOS holds a drive while it mounts it, and a large one takes seconds. Until that is over
+    /// nobody else can read it. A drive macOS never mounts is looked at after 20 seconds all the same.
+    static func settled(_ f: VolumeFacts, waited: TimeInterval) -> Bool { f.nativeMountPoint != nil || waited >= 20 }
 
     private func disappeared(_ disk: DADisk) {
         guard let name = DADiskGetBSDName(disk).map({ String(cString: $0) }) else { return }
