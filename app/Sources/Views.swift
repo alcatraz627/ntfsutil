@@ -79,7 +79,7 @@ extension Drive {
         guard case .readOnly(let b) = phase, !isBusy else { return nil }
         switch b {
         case .unclosedSession, .driverStopped, .dirty: return ("Mount for writing anyway", true)
-        case .hibernated, .damaged, .writeProtected, .unreadable, .notAllowed, .setupMissing, .setupOutdated,
+        case .hibernated, .unfinished, .damaged, .writeProtected, .unreadable, .notAllowed, .setupMissing, .setupOutdated,
              .driverUnproven, .fuseMissing, .fuseUnsafe, .twinMounted, .awaitingAnswer:
             return nil
         default: return ("Mount for writing", false)

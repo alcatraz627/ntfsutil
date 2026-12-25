@@ -67,6 +67,7 @@ enum Blocker: String, Codable, Equatable {
     case writeProtected
     case hibernated
     case dirty
+    case unfinished
     case nativeBusy
     case mountFailed
     case mountPointUnusable
@@ -92,6 +93,7 @@ enum Blocker: String, Codable, Equatable {
         case .writeProtected: return "The drive reports itself write-protected."
         case .hibernated: return "Windows did not shut down fully on this drive."
         case .dirty: return "Windows marked this drive as needing a check."
+        case .unfinished: return "Windows left unfinished work on this drive."
         case .nativeBusy: return "macOS is still using the drive, so it could not be switched over."
         case .mountFailed: return "The drive could not be mounted for writing."
         case .mountPointUnusable: return "The folder this drive mounts at cannot be used."
@@ -119,6 +121,7 @@ enum Blocker: String, Codable, Equatable {
         case .writeProtected: return "Read-only, the drive is write-protected"
         case .hibernated: return "Read-only, Windows left it hibernated"
         case .dirty: return "Read-only, Windows marked it as needing a check"
+        case .unfinished: return "Read-only, Windows left work unfinished on it"
         case .nativeBusy: return "Read-only, macOS is still using the drive"
         case .mountFailed: return "Read-only, the last mount for writing failed"
         case .mountPointUnusable: return "Read-only, its mount folder cannot be used"
@@ -144,7 +147,8 @@ enum Blocker: String, Codable, Equatable {
         case .twinMounted: return "Eject the other drive first. Only one of the pair can be open for writing at a time."
         case .writeProtected: return "Look for a lock switch on the drive or its enclosure."
         case .hibernated: return "Start Windows with this drive attached and choose Shut down. Restart and Sleep leave it locked."
-        case .dirty: return "Run chkdsk on Windows to clear it, or mount it for writing anyway."
+        case .dirty: return "Mount it for writing anyway, or run chkdsk on Windows to clear it."
+        case .unfinished: return "Plug it into a Windows PC once and eject it there. That finishes the work."
         case .nativeBusy: return "Close Finder windows and previews on the drive, then choose Mount for writing."
         case .mountFailed: return "Unplug the drive, plug it back in and try again. The Activity tab has the driver's own message."
         case .mountPointUnusable: return "Move or rename the folder named in the Activity tab."

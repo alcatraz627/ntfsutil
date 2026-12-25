@@ -49,7 +49,7 @@ h() { "$H" "$@" 2>/dev/null; }
 kill_driver() { pkill -9 -f "ntfs-3g $D/disks/$1.img" >/dev/null 2>&1; sleep 1; }
 
 # ── setup and receipt ────────────────────────────────────────────────────
-r="$(h version)";             is "version answers" "$r" '.code == 0 and .version == "2"'
+r="$(h version)";             is "version answers" "$r" '.code == 0 and .version == "3"'
 is "no receipt yet, so not proven" "$r" '.proven == false'
 mkdisk disk90s1 Alpha
 S1="$(serial disk90s1)"
@@ -132,6 +132,40 @@ r="$(h mount disk97s1 "$S7" rw --accept-risk)"; is "accepting an unclosed sessio
 r="$(h mount disk97s1 "$S7" rw --accept-dirty)"; is "accepted by the owner, it mounts for writing" "$r" '.code == 0 and .mode_actual == "rw"'
 h unmount disk97s1 "$S7" >/dev/null
 r="$(h check disk97s1 "$S7")";    is "check reports dirty even though the quick check passes" "$r" '.dirty == true and .quick_check == "ok"'
+
+# The flags as Windows writes them, set on the throwaway image: $Volume is record 3 of the file
+# table and of its mirror.
+set_flags() {
+  python3 - "$D/disks/$1.img" "$2" <<'PY'
+import struct, sys
+path, flags = sys.argv[1], int(sys.argv[2], 16)
+with open(path, "r+b") as f:
+    boot = f.read(512)
+    cluster = struct.unpack_from("<H", boot, 11)[0] * boot[13]
+    for start in struct.unpack_from("<QQ", boot, 48):
+        base = start * cluster + 3 * 1024
+        f.seek(base); rec = f.read(1024)
+        at = struct.unpack_from("<H", rec, 20)[0]
+        while struct.unpack_from("<I", rec, at)[0] != 0x70: at += struct.unpack_from("<I", rec, at + 4)[0]
+        f.seek(base + at + struct.unpack_from("<H", rec, at + 20)[0] + 10)
+        f.write(struct.pack("<H", flags))
+PY
+}
+mkdisk disk96s2 Flags
+SF="$(serial disk96s2)"
+set_flags disk96s2 0x0080
+r="$(h mount disk96s2 "$SF" rw)"; is "a setting Windows wrote down (0x0080) is no reason to refuse" "$r" '.code == 0 and .mode_actual == "rw"'
+h unmount disk96s2 "$SF" >/dev/null
+set_flags disk96s2 0x0281
+r="$(h mount disk96s2 "$SF" rw)"; is "a check, a routine scan and a setting (0x0281) wait for the owner (24)" "$r" '.code == 24 and .reason == "dirty" and (.flags | startswith("0x0281"))'
+r="$(h mount disk96s2 "$SF" rw --accept-dirty)"; is "and once accepted, it mounts for writing" "$r" '.code == 0 and .mode_actual == "rw"'
+echo hello > "$(printf '%s' "$r" | jq -r .mount_point)/hello.txt" && pass "and takes a file" || fail "and takes a file"
+h unmount disk96s2 "$SF" >/dev/null
+r="$(h check disk96s2 "$SF")"; is "and still reads correctly after it" "$r" '.quick_check == "ok"'
+for f in 0x0003 0x0041 0x0101 0x4001; do
+  set_flags disk96s2 "$f"
+  r="$(h mount disk96s2 "$SF" rw --accept-dirty)"; is "unfinished work ($f) is refused whatever is accepted" "$r" '.code == 24 and .reason == "unfinished"'
+done
 
 # ── unreadable ───────────────────────────────────────────────────────────
 mkdisk disk98s1 Broken

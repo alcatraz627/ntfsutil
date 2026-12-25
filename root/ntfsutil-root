@@ -29,7 +29,7 @@ export PATH
 umask 022
 unset IFS
 
-HELPER_VERSION="2"
+HELPER_VERSION="3"
 LIB_NAME="libntfs-3g.90.dylib"
 FUSE_LINK="/usr/local/lib/libfuse-t.dylib"
 MOUNT_WAIT=90
@@ -421,7 +421,15 @@ choose_mount_point() {
 
 # ── probing ──────────────────────────────────────────────────────────────
 
-P_DIRTY=""; P_HIBERNATED=""; P_FLAGS=""; P_ERROR=""
+P_DIRTY=""; P_UNFINISHED=""; P_HIBERNATED=""; P_FLAGS=""; P_ERROR=""
+
+# Windows keeps two kinds of note in a volume's flags. Some are settings it wrote down, such as
+# "no short names" (0x0080, on nearly every drive of the last ten years), and say nothing about
+# the drive's health: 0x0080 0x0400 0x0800 0x1000 0x2000. Two ask for a check: 0x0001, the check
+# at the next start, and 0x0200, the routine scan. Anything else is work Windows began and has
+# not finished. The list: https://dfir.ru/2019/01/19/ntfs-today/
+FLAGS_SETTINGS=$((0x3C80))
+FLAGS_CHECK=$((0x0201))
 
 # Read-only look at the volume: is it flagged dirty, is Windows hibernated on
 # it. Returns 1 when the volume could not be read at all, which callers treat
@@ -434,12 +442,11 @@ probe_volume() {
   if ! out="$("$BIN/ntfsinfo" -m -f "$NODE" 2>&1)"; then P_ERROR="$(printf '%s\n' "$out" | head -1)"; return 1; fi
   case "$out" in *"Volume Flags:"*) ;; *) P_ERROR="The volume gave no state."; return 1 ;; esac
   P_FLAGS="$(printf '%s\n' "$out" | sed -n 's/.*Volume Flags:[[:space:]]*//p' | head -1)"
-  case "$P_FLAGS" in
-    0x0000*) P_DIRTY=false ;;
-    *DIRTY*) P_DIRTY=true ;;
-    # Any other flag (a resize in progress, a pending chkdsk) is also a reason not to write.
-    *) P_DIRTY=true ;;
-  esac
+  local bits
+  bits="$(printf '%s' "${P_FLAGS%% *}" | grep -Ex '0x[0-9A-Fa-f]{1,4}')" || { P_ERROR="The volume's state made no sense."; return 1; }
+  P_DIRTY=false; P_UNFINISHED=false
+  [ $((bits & ~FLAGS_SETTINGS)) -eq 0 ] || P_DIRTY=true
+  [ $((bits & ~(FLAGS_SETTINGS | FLAGS_CHECK))) -eq 0 ] || P_UNFINISHED=true
   case "$("$BIN/ntfscat" -f "$NODE" hiberfil.sys 2>/dev/null | dd bs=1 count=4 2>/dev/null | LC_ALL=C tr 'A-Z' 'a-z')" in
     hibr) P_HIBERNATED=true ;;
     *) P_HIBERNATED=false ;;
@@ -556,10 +563,10 @@ cmd_mount() {
     probe_volume || give_back 23 "s:message=The volume could not be read, so it is treated as unsafe to write to. $P_ERROR"
     [ "$P_HIBERNATED" = "false" ] || give_back 25 "s:message=Windows is hibernated on this drive." "s:reason=hibernated"
     if [ "$P_DIRTY" = "true" ]; then
-      [ "$accept_dirty" = true ] || give_back 24 "s:message=Windows marked this volume as needing a check." "s:reason=dirty" "s:flags=$P_FLAGS"
-      # Accepting covers the plain flag on a volume whose structure still reads
+      # Accepting covers a check that is due, on a volume whose structure still reads
       # correctly. A half-finished resize or upgrade, or damage, stays refused.
-      case "$P_FLAGS" in 0x0001*) ;; *) give_back 24 "s:message=Windows left more than a pending check on this volume." "s:reason=dirty" "s:flags=$P_FLAGS" ;; esac
+      [ "$P_UNFINISHED" = false ] || give_back 24 "s:message=Windows left unfinished work on this volume." "s:reason=unfinished" "s:flags=$P_FLAGS"
+      [ "$accept_dirty" = true ] || give_back 24 "s:message=Windows marked this volume as needing a check." "s:reason=dirty" "s:flags=$P_FLAGS"
       "$BIN/ntfsfix" -n "$NODE" >/dev/null 2>&1 || give_back 30 "s:message=The quick structure check found problems." "s:flags=$P_FLAGS" "s:quick_check=problems"
     fi
   fi

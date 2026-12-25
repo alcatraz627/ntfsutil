@@ -2,6 +2,17 @@
 
 Newest first. Versions match `VERSION` and the GitHub release tags.
 
+## 1.8.2 (2026-12-26)
+
+Run `ntfsutil install-helper` once after updating. The part that runs as root changed.
+
+### Fixed
+- "Mount for writing anyway" works on a drive that also carries Windows' ordinary notes, such as "a routine scan is due". It was refused however often it was pressed, with the same words as before.
+- A drive on which Windows only wrote down a setting, as it does on most drives of the last ten years, is no longer said to need a check.
+
+### Changed
+- A drive with work Windows began and did not finish says so, and what to do. It no longer offers a button that cannot work.
+
 ## 1.8.1 (2026-12-26)
 
 ### Fixed

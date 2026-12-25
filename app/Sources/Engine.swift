@@ -71,7 +71,7 @@ enum Decision: Equatable {
 
 enum Engine {
     /// The helper version this app was built to talk to.
-    static let helperVersion = "2"
+    static let helperVersion = "3"
 
     static func decide(_ s: Situation) -> Decision {
         if s.facts.isInternal { return .leaveAlone }
@@ -113,7 +113,7 @@ enum Engine {
             let mp = r.mountPoint ?? ""
             if r.modeActual == "rw" { return .writable(mountPoint: mp) }
             // The driver declined to write and mounted read-only by itself.
-            return .driverReadOnly(mountPoint: mp, r.reason == "hibernated" ? .hibernated : r.reason == "unclean" ? .dirty : .mountFailed)
+            return .driverReadOnly(mountPoint: mp, r.reason == "hibernated" ? .hibernated : r.reason == "unclean" ? .unfinished : .mountFailed)
         case HelperCode.unproven: return .readOnly(.driverUnproven)
         case HelperCode.nativeBusy: return .readOnly(.nativeBusy)
         case HelperCode.writeProtected: return .readOnly(.writeProtected)
@@ -122,7 +122,7 @@ enum Engine {
         case HelperCode.unclosedSession: return .readOnly(.unclosedSession)
         case HelperCode.probeFailed: return .readOnly(unread(r))
         case HelperCode.checkFoundProblems: return .readOnly(.damaged)
-        case HelperCode.dirty: return .readOnly(.dirty)
+        case HelperCode.dirty: return .readOnly(r.reason == "unfinished" ? .unfinished : .dirty)
         case HelperCode.hibernated: return .readOnly(.hibernated)
         case HelperCode.twinMounted: return .readOnly(.twinMounted)
         case HelperCode.notInstalled: return .readOnly(.setupMissing)
@@ -230,9 +230,10 @@ func probeEngine() -> [String] {
     }
     check("helper mounted read-write: writable", reply(0, mode: "rw") == .writable(mountPoint: "/m"))
     check("helper says ok but the driver fell back to read-only on hibernation", reply(0, mode: "ro", reason: "hibernated") == .driverReadOnly(mountPoint: "/m", .hibernated))
-    check("fell back for an unclean journal", reply(0, mode: "ro", reason: "unclean") == .driverReadOnly(mountPoint: "/m", .dirty))
+    check("fell back for an unclean journal", reply(0, mode: "ro", reason: "unclean") == .driverReadOnly(mountPoint: "/m", .unfinished))
     check("fell back with no reason given: none is made up", reply(0, mode: "ro", reason: "none") == .driverReadOnly(mountPoint: "/m", .mountFailed))
     check("code 24 is a dirty volume", reply(24) == .readOnly(.dirty))
+    check("code 24 for unfinished work says so, and offers no button that cannot work", reply(24, reason: "unfinished") == .readOnly(.unfinished))
     check("code 25 is a hibernated volume", reply(25) == .readOnly(.hibernated))
     check("code 23 is an unreadable volume", reply(23) == .readOnly(.unreadable))
     check("code 23 with macOS refusing is a permission, not the drive", Engine.phase(afterMount: { var r = HelperReply(code: 23); r.readWhy = "denied"; return r }()) == .readOnly(.notAllowed))
