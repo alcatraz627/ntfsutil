@@ -127,6 +127,14 @@ if [ "$MODE" = "--install" ]; then
 </dict>
 </plist>
 EOF
-  launchctl bootstrap "gui/$(id -u)" "$PLIST"
-  echo "  installed $INSTALL_APP, starts at login"
+  # Launch at login may be switched off, and then macOS refuses to load the
+  # entry. An update leaves that switch alone and just opens the app.
+  case "$(launchctl print-disabled "gui/$(id -u)" 2>/dev/null)" in
+    *"\"$BUNDLE_ID\" => disabled"*)
+      open "$INSTALL_APP"
+      echo "  installed $INSTALL_APP, launch at login is off" ;;
+    *)
+      launchctl bootstrap "gui/$(id -u)" "$PLIST"
+      echo "  installed $INSTALL_APP, starts at login" ;;
+  esac
 fi
