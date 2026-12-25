@@ -19,7 +19,9 @@
 # docs/root-helper.md.
 #
 # Run without root and with NTFSUTIL_DEVMODE_DIR set, it works on image files
-# inside that folder instead of real disks. Root ignores that variable.
+# inside that folder instead of real disks. A file there named `<disk>.attached`
+# means the real disk of that name, which has to be an attached disk image: that
+# is how the mounted-by-macOS case is tested. Root ignores that variable.
 
 set -u
 PATH=/usr/bin:/bin:/usr/sbin:/sbin
@@ -27,7 +29,7 @@ export PATH
 umask 022
 unset IFS
 
-HELPER_VERSION="1"
+HELPER_VERSION="2"
 LIB_NAME="libntfs-3g.90.dylib"
 FUSE_LINK="/usr/local/lib/libfuse-t.dylib"
 MOUNT_WAIT=90
@@ -142,7 +144,7 @@ receipt_valid() {
 
 # ── the volume ───────────────────────────────────────────────────────────
 
-ID=""; NODE=""; LABEL=""; F_INTERNAL=""; F_NTFS=""; F_WRITABLE=""; F_BUS=""; NATIVE_MP=""; F_SIZE="0"; F_WHOLE=""
+ID=""; NODE=""; RAW=""; REAL=""; BOOT=""; BOOT_ERROR=""; BOOT_WHY=""; LABEL=""; F_INTERNAL=""; F_NTFS=""; F_WRITABLE=""; F_BUS=""; NATIVE_MP=""; F_SIZE="0"; F_WHOLE=""
 
 # Matched by the shell against the whole value. grep would test each line
 # separately, and a value with a line break in it could pass on one line.
@@ -154,9 +156,9 @@ plist_get() { printf '%s' "$1" | plutil -extract "$2" raw -o - - 2>/dev/null; }
 # Fill the F_* variables for a disk identifier. Returns 1 when it is not there.
 load_facts() {
   ID="$1"
-  if [ -n "$DEV" ]; then
+  name_device
+  if [ -z "$REAL" ]; then
     local facts="$DEV/disks/$ID.facts"
-    NODE="$DEV/disks/$ID.img"
     [ -f "$facts" ] && [ -f "$NODE" ] || return 1
     LABEL="$(sed -n 's/^label=//p' "$facts" | head -1)"
     F_INTERNAL="$(sed -n 's/^internal=//p' "$facts" | head -1)"; [ -n "$F_INTERNAL" ] || F_INTERNAL=false
@@ -168,7 +170,6 @@ load_facts() {
     [ -e "$DEV/disks/$ID.native" ] && NATIVE_MP="/Volumes/$LABEL"
   else
     local plist
-    NODE="/dev/$ID"
     plist="$(diskutil info -plist "$ID" 2>/dev/null)" || return 1
     [ -n "$plist" ] && [ -b "$NODE" ] || return 1
     LABEL="$(plist_get "$plist" VolumeName)"
@@ -178,21 +179,52 @@ load_facts() {
     F_SIZE="$(plist_get "$plist" TotalSize)"; [ -n "$F_SIZE" ] || F_SIZE=0
     F_WHOLE="$(plist_get "$plist" ParentWholeDisk)"; [ -n "$F_WHOLE" ] || F_WHOLE="$ID"
     NATIVE_MP="$(plist_get "$plist" MountPoint)"
+    # Development mode never touches a real drive, whatever it is asked.
+    [ -z "$DEV" ] || [ "$F_BUS" = "Disk Image" ] || return 1
   fi
   # NTFS is decided from the volume itself, not from what a tool says about
   # it: an NTFS boot sector carries the text "NTFS    " at byte 3.
-  if [ "$(dd if="$NODE" bs=512 count=1 2>/dev/null | dd bs=1 skip=3 count=8 2>/dev/null)" = "NTFS    " ]; then
-    F_NTFS=true
-  else
-    F_NTFS=false
-  fi
+  read_boot
+  case "$BOOT" in ??????4e54465320202020*) F_NTFS=true ;; *) F_NTFS=false ;; esac
   return 0
+}
+
+# Work out which device or image file stands behind $ID.
+name_device() {
+  REAL=""
+  if [ -z "$DEV" ] || [ -e "$DEV/disks/$ID.attached" ]; then REAL=1; fi
+  if [ -n "$REAL" ]; then NODE="/dev/$ID"; RAW="/dev/r$ID"
+  else NODE="$DEV/disks/$ID.img"; RAW="$NODE"
+  fi
+}
+
+# Read the boot sector into BOOT as hex, or leave BOOT empty and say why in
+# BOOT_ERROR. macOS mounts every NTFS drive read-only as it is plugged in, and
+# while it does, opening the block device fails with "Resource busy". The raw
+# device beside it can still be read, so this reads that one.
+read_boot() {
+  local work
+  BOOT=""; BOOT_ERROR=""; BOOT_WHY=""
+  work="$(mktemp -d "${TMPDIR:-/tmp}/ntfsutil-boot.XXXXXX")" || { BOOT_ERROR="no temporary folder"; return 1; }
+  if dd if="$RAW" of="$work/sector" bs=4096 count=1 2>"$work/said" && [ -s "$work/sector" ]; then
+    BOOT="$(xxd -p -l 512 "$work/sector" | tr -d '\n')"
+  else
+    BOOT_ERROR="$(sed -n "s|^dd: $RAW: ||p" "$work/said" | head -1)"
+    case "$BOOT_ERROR" in
+      "Operation not permitted") BOOT_WHY=denied ;;
+      "Resource busy") BOOT_WHY=busy ;;
+      "Input/output error") BOOT_WHY=io ;;
+      *) BOOT_WHY=other; [ -n "$BOOT_ERROR" ] || BOOT_ERROR="Nothing could be read" ;;
+    esac
+  fi
+  rm -f "$work/sector" "$work/said"; rmdir "$work" 2>/dev/null
+  [ -n "$BOOT" ]
 }
 
 # The volume's own serial number, 16 hex digits, read from its boot sector.
 # macOS reports no UUID for NTFS, and a disk identifier is handed to whatever
 # is plugged in next, so this is the only identity that follows the drive.
-read_serial() { dd if="$NODE" bs=512 count=1 2>/dev/null | xxd -p -s 72 -l 8 2>/dev/null; }
+read_serial() { printf '%s\n' "${BOOT:144:16}"; }
 
 # The ntfs-3g process serving this device, whoever started it.
 driver_pid() {
@@ -309,7 +341,7 @@ native_unmount() {
   [ -n "$NATIVE_MP" ] || return 0
   local try=0
   while [ "$try" -lt 3 ]; do
-    if [ -n "$DEV" ]; then
+    if [ -z "$REAL" ]; then
       [ -e "$DEV/disks/$ID.native-busy" ] || rm -f "$DEV/disks/$ID.native"
       [ -e "$DEV/disks/$ID.native" ] || return 0
     else
@@ -327,7 +359,7 @@ native_unmount() {
 native_restore() {
   [ -n "$NATIVE_MP" ] || return 0
   alive "$(driver_pid)" && return 0
-  if [ -n "$DEV" ]; then
+  if [ -z "$REAL" ]; then
     : > "$DEV/disks/$ID.native"
   else
     as_caller diskutil mount "$ID" >/dev/null 2>&1 || true
@@ -389,17 +421,20 @@ choose_mount_point() {
 
 # ── probing ──────────────────────────────────────────────────────────────
 
-P_DIRTY=""; P_HIBERNATED=""
+P_DIRTY=""; P_HIBERNATED=""; P_FLAGS=""; P_ERROR=""
 
 # Read-only look at the volume: is it flagged dirty, is Windows hibernated on
 # it. Returns 1 when the volume could not be read at all, which callers treat
 # as unsafe. ntfsinfo needs -f: without it the tool refuses to open exactly the
-# dirty volume this has to recognise.
+# dirty volume this has to recognise. The macOS mount has to be out of the way
+# first, because these tools need the block device.
 probe_volume() {
   local out
-  out="$("$BIN/ntfsinfo" -m -f "$NODE" 2>/dev/null)" || return 1
-  case "$out" in *"Volume Flags:"*) ;; *) return 1 ;; esac
-  case "$(printf '%s\n' "$out" | sed -n 's/.*Volume Flags:[[:space:]]*//p' | head -1)" in
+  P_ERROR=""
+  if ! out="$("$BIN/ntfsinfo" -m -f "$NODE" 2>&1)"; then P_ERROR="$(printf '%s\n' "$out" | head -1)"; return 1; fi
+  case "$out" in *"Volume Flags:"*) ;; *) P_ERROR="The volume gave no state."; return 1 ;; esac
+  P_FLAGS="$(printf '%s\n' "$out" | sed -n 's/.*Volume Flags:[[:space:]]*//p' | head -1)"
+  case "$P_FLAGS" in
     0x0000*) P_DIRTY=false ;;
     *DIRTY*) P_DIRTY=true ;;
     # Any other flag (a resize in progress, a pending chkdsk) is also a reason not to write.
@@ -420,6 +455,7 @@ need_volume() {
   valid_serial "${2:-}" || reply 2 "s:message=Expected the volume's 16-digit serial number."
   load_facts "$1" || reply 17 "s:message=$1 is not connected."
   [ "$F_INTERNAL" = "false" ] || reply 10 "s:message=$1 is an internal disk. Only external drives are handled."
+  [ -n "$BOOT" ] || reply 23 "s:message=macOS would not let the drive be read: $BOOT_ERROR." "s:read_error=$BOOT_ERROR" "s:read_why=$BOOT_WHY"
   [ "$F_NTFS" = "true" ] || reply 11 "s:message=$1 is not an NTFS volume."
   [ "$(read_serial)" = "$2" ] || reply 17 "s:message=$1 is now a different volume from the one named."
 }
@@ -455,7 +491,7 @@ cmd_facts() {
     open=true; since="$(session_get "$serial" since)"
   fi
   reply 0 "s:id=$ID" "s:serial=$serial" "s:label=$LABEL" "r:size_bytes=${F_SIZE:-0}" \
-    "b:ntfs=$F_NTFS" "b:internal=$F_INTERNAL" "b:writable_media=$F_WRITABLE" "s:bus=$F_BUS" \
+    "b:ntfs=$F_NTFS" "s:read_error=$BOOT_ERROR" "s:read_why=$BOOT_WHY" "b:internal=$F_INTERNAL" "b:writable_media=$F_WRITABLE" "s:bus=$F_BUS" \
     "s:whole_disk=$F_WHOLE" "s:native_mount_point=$NATIVE_MP" \
     "b:driver_running=$(alive "$pid" && echo true || echo false)" \
     "s:mount_point=$mp" "s:mode_actual=$mode" \
@@ -464,17 +500,30 @@ cmd_facts() {
 
 cmd_probe() {
   need_volume "${1:-}" "${2:-}"
-  probe_volume || reply 23 "s:message=The volume could not be read, so it is treated as unsafe to write to."
-  reply 0 "b:dirty=$P_DIRTY" "b:hibernated=$P_HIBERNATED"
+  lock_volume "$1" "$2"
+  alive "$(driver_pid)" && reply 13 "s:message=Unmount the drive before looking at it."
+  take_from_macos
+  probe_volume || give_back 23 "s:message=The volume could not be read. $P_ERROR"
+  give_back 0 "b:dirty=$P_DIRTY" "b:hibernated=$P_HIBERNATED" "s:flags=$P_FLAGS"
 }
 
+# Unmount the macOS read-only mount so the block device can be opened, or stop
+# here because something on the drive is in use.
+take_from_macos() {
+  native_unmount && return 0
+  reply 14 "s:message=Something on the drive is open, so macOS would not let go of it."
+}
+# Answer like `reply`, with the macOS mount put back first.
+give_back() { native_restore; reply "$@"; }
+
 cmd_mount() {
-  local id="${1:-}" serial="${2:-}" mode="${3:-}" allow_image=false accept_risk=false a
+  local id="${1:-}" serial="${2:-}" mode="${3:-}" allow_image=false accept_risk=false accept_dirty=false a
   shift 3 2>/dev/null || true
   for a in "$@"; do
     case "$a" in
       --allow-image) allow_image=true ;;
       --accept-risk) accept_risk=true ;;
+      --accept-dirty) accept_dirty=true ;;
       *) reply 2 "s:message=Unknown option." ;;
     esac
   done
@@ -503,13 +552,20 @@ cmd_mount() {
       reply 22 "s:message=This drive was open for writing and never closed (unplugged, power lost, or a crash)." \
         "s:session_since=$(session_get "$serial" since)"
     fi
-    probe_volume || reply 23 "s:message=The volume could not be read, so it is treated as unsafe to write to."
-    [ "$P_HIBERNATED" = "false" ] || reply 25 "s:message=Windows is hibernated on this drive." "s:reason=hibernated"
-    [ "$P_DIRTY" = "false" ] || reply 24 "s:message=Windows marked this volume as needing a check." "s:reason=dirty"
+    take_from_macos
+    probe_volume || give_back 23 "s:message=The volume could not be read, so it is treated as unsafe to write to. $P_ERROR"
+    [ "$P_HIBERNATED" = "false" ] || give_back 25 "s:message=Windows is hibernated on this drive." "s:reason=hibernated"
+    if [ "$P_DIRTY" = "true" ]; then
+      [ "$accept_dirty" = true ] || give_back 24 "s:message=Windows marked this volume as needing a check." "s:reason=dirty" "s:flags=$P_FLAGS"
+      # Accepting covers the plain flag on a volume whose structure still reads
+      # correctly. A half-finished resize or upgrade, or damage, stays refused.
+      case "$P_FLAGS" in 0x0001*) ;; *) give_back 24 "s:message=Windows left more than a pending check on this volume." "s:reason=dirty" "s:flags=$P_FLAGS" ;; esac
+      "$BIN/ntfsfix" -n "$NODE" >/dev/null 2>&1 || give_back 30 "s:message=The quick structure check found problems." "s:flags=$P_FLAGS" "s:quick_check=problems"
+    fi
   fi
 
   local mp pending="" errfile opts pid waited=0 actual reason=none
-  choose_mount_point || reply 19 "s:message=No usable folder to mount at. $MP_NOTE"
+  choose_mount_point || give_back 19 "s:message=No usable folder to mount at. $MP_NOTE"
   mp="$MP_RESULT"
 
   # The record goes down before the driver starts. It is written beside the
@@ -517,7 +573,7 @@ cmd_mount() {
   # failed attempt cannot erase an older unclosed session.
   if [ "$mode" = "rw" ]; then
     pending="$(session_file "$serial").pending"
-    session_write "$serial" "$mp" 0 "$pending" || reply 16 "s:message=Could not write the session record, so nothing was mounted."
+    session_write "$serial" "$mp" 0 "$pending" || give_back 16 "s:message=Could not write the session record, so nothing was mounted."
   fi
 
   if ! native_unmount; then
@@ -616,7 +672,7 @@ cmd_unmount() {
     [ "$F_NTFS" = "true" ] && [ "$(read_serial)" = "$serial" ] || reply 17 "s:message=$id is now a different volume from the one named."
   else
     ID="$id"
-    if [ -n "$DEV" ]; then NODE="$DEV/disks/$ID.img"; else NODE="/dev/$ID"; fi
+    name_device
   fi
   # The record only speaks for this request when it was written for this
   # identifier. A clone with the same serial has its own, separate mount.
@@ -677,13 +733,14 @@ cmd_check() {
   need_volume "${1:-}" "${2:-}"
   lock_volume "$1" "$2"
   alive "$(driver_pid)" && reply 13 "s:message=Unmount the drive before checking it."
-  probe_volume || reply 23 "s:message=The volume could not be read."
+  take_from_macos
+  probe_volume || give_back 23 "s:message=The volume could not be read. $P_ERROR"
   local quick=ok out
   out="$("$BIN/ntfsfix" -n "$NODE" 2>&1)" || quick=problems
   if [ "$quick" = problems ]; then
-    reply 30 "b:dirty=$P_DIRTY" "b:hibernated=$P_HIBERNATED" "s:quick_check=problems" "s:message=$(printf '%s' "$out" | tail -2)"
+    give_back 30 "b:dirty=$P_DIRTY" "b:hibernated=$P_HIBERNATED" "s:flags=$P_FLAGS" "s:quick_check=problems" "s:message=$(printf '%s' "$out" | tail -2)"
   fi
-  reply 0 "b:dirty=$P_DIRTY" "b:hibernated=$P_HIBERNATED" "s:quick_check=ok"
+  give_back 0 "b:dirty=$P_DIRTY" "b:hibernated=$P_HIBERNATED" "s:flags=$P_FLAGS" "s:quick_check=ok"
 }
 
 # Prove the installed driver on a throwaway image: write, unmount, check,

@@ -98,7 +98,7 @@ enum Fixtures {
                         "not-responding", "native-busy", "write-protected", "clone", "large-text",
                         "checking-helper", "helper-late", "drive-arriving", "mounting-long", "ejecting", "eject-queued",
                         "quick-checking", "self-testing", "waking",
-                        "empty-new", "two-troubled", "paused-writable", "space-unknown", "unreadable", "read-only-elsewhere", "not-mounted", "check-failed"]
+                        "empty-new", "two-troubled", "paused-writable", "space-unknown", "unreadable", "not-allowed", "damaged", "read-only-elsewhere", "not-mounted", "check-failed"]
 
     static func facts(_ id: String = "disk4s1", _ label: String = "Elements", size: Int64 = 2_000_398_934_016,
                       native: String? = nil) -> VolumeFacts {
@@ -154,6 +154,8 @@ enum Fixtures {
             drives = [drive(.writable(mountPoint: home), free: tb), drive(.readOnly(.paused), id: "disk5s2", label: "Media")]
         case "space-unknown": drives = [drive(.writable(mountPoint: home)) { $0.took(.failed) }]
         case "unreadable": drives = [drive(.readOnly(.unreadable), rule: .ask) { $0.facts.serial = nil }]
+        case "not-allowed": drives = [drive(.readOnly(.notAllowed), rule: .ask) { $0.facts.serial = nil }]
+        case "damaged": drives = [drive(.readOnly(.damaged))]
         case "read-only-elsewhere": drives = [drive(.driverReadOnly(mountPoint: home, nil), free: tb)]
         case "not-mounted":
             drives = [drive(.readOnly(.heldByOwner)) {

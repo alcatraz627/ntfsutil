@@ -182,8 +182,21 @@ plug disk90s1
 expect disk90s1 phase=readonly blocker=dirty native=yes driver=no
 check disk90s1
 expect-log flagged this drive as needing a check
-mount disk90s1 risk
+mount disk90s1
+expect disk90s1 phase=readonly blocker=dirty native=yes driver=no
+EOF
+
+scenario "volume flagged dirty: written to only after the owner accepts, once" dirty_disk <<'EOF'
+rule disk90s1 rw
+plug disk90s1
 expect disk90s1 phase=readonly blocker=dirty driver=no
+mount disk90s1 risk
+expect disk90s1 phase=writable driver=yes
+write disk90s1 after.txt
+eject disk90s1
+unplug disk90s1
+plug disk90s1
+expect disk90s1 phase=writable driver=yes
 EOF
 
 scenario "volume that cannot be read: treated as unsafe" broken_disk <<'EOF'

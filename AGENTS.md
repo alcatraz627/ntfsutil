@@ -60,6 +60,8 @@ download: the driver is GPLv2 and built on each machine.
 
 - Never run a repair on a real drive: no `ntfsfix` without `-n`.
 - Read-only is the default. A refusal is the safe answer when unsure.
+- A real drive is always mounted by macOS first, and its block device is then busy. An image file never is.
+  Test a change to the helper on an attached image: `tests/helper.sh` has to end without `NOT RUN`.
 - Match mount points by their resolved path. `/var` and `/tmp` are links, and
   the mount table lists `/private/...`.
 - The flair stays: the block map behind the app's name, and a drive's space as blocks, filled to the fullest drive's use.

@@ -61,7 +61,7 @@ These are checked in the helper so that no caller, app or terminal, can skip one
 | One mount or unmount at a time per drive. | Two callers checking at the same moment would both see no driver and both start one. Each takes a lock first, and the second is told the drive is busy. |
 | Writing needs a receipt for the exact driver, library and FUSE-T file installed. | Changing any of them lapses the proof until `prove` passes again. |
 | A hibernated volume is refused for writing. | Windows expects to resume it. Writing would lose what Windows cached. |
-| A volume flagged dirty is refused for writing. | The driver would mount it read-write regardless, so the helper has to refuse first. |
+| A volume flagged dirty is refused for writing unless `--accept-dirty` is given. | The driver would mount it read-write regardless, so the helper has to refuse first. Accepting covers the plain flag only, and the structure check has to pass first. |
 | A volume that cannot be read is refused for writing. | An unknown state is treated as an unsafe one. |
 | A volume whose last write session never closed is refused for writing unless `--accept-risk` is given. | See below. |
 | Nothing is ever repaired. | `ntfsfix` is run only with `-n`, which writes nothing. |
@@ -89,8 +89,8 @@ Every verb prints one line of JSON and exits with the number in its `code` field
 |---|---|
 | `version` | Helper version, driver hash, whether the receipt is valid, FUSE-T version. |
 | `facts <disk>` | Everything about one disk: serial, label, whether a driver holds it, whether a session is open. |
-| `probe <disk> <serial>` | Dirty flag and hibernation, read-only. |
-| `mount <disk> <serial> rw\|ro [--accept-risk] [--allow-image]` | Mount. Reports the mode it actually got. |
+| `probe <disk> <serial>` | Dirty flag, the flag's own value, and hibernation. Writes nothing. |
+| `mount <disk> <serial> rw\|ro [--accept-risk] [--accept-dirty] [--allow-image]` | Mount. Reports the mode it actually got. |
 | `unmount <disk> <serial> [--force] [--wait <seconds>]` | Unmount and wait for the driver to exit. |
 | `check <disk> <serial>` | Dirty flag and a no-write structure check, as two separate answers. |
 | `prove` | The write, unmount, verify, remount cycle on a temporary image. Writes the receipt. |
@@ -113,7 +113,7 @@ Every verb prints one line of JSON and exits with the number in its `code` field
 | 20 | Unmount refused: files are open. `holders` names them. |
 | 21 | Unmounted, but the driver has not exited. Not yet safe to unplug. |
 | 22 | The last write session never closed. |
-| 23 | The volume could not be read. |
+| 23 | The volume could not be read. `read_error` has macOS's words, `read_why` one of `denied`, `busy`, `io`, `other`. |
 | 24 | Flagged dirty. |
 | 25 | Windows is hibernated on it. |
 | 26 | A disk image, without the test flag. |
@@ -121,6 +121,16 @@ Every verb prints one line of JSON and exits with the number in its `code` field
 | 28 | Another mount or unmount of this drive is in progress. |
 | 30 | The structure check found problems. |
 | 31 | The self-test failed. The receipt is removed. |
+
+## The macOS mount
+
+macOS mounts an NTFS drive read-only as soon as it is plugged in. While it is
+mounted, opening `/dev/diskN` fails with "Resource busy".
+
+- The boot sector is read from `/dev/rdiskN`, which stays readable.
+- `mount`, `probe` and `check` need the block device, so they unmount the macOS
+  mount first. `probe`, `check` and every refused mount put it back.
+- A file open on the drive stops the unmount, and the answer is 14.
 
 ## Testing it without root
 
@@ -130,8 +140,12 @@ folder as disks, and uses the driver in the repo. Root ignores the variable.
 
 `tests/helper.sh` uses this mode to induce every code it can.
 
-The mode cannot exercise the parts that differ under root:
+An empty file named `<disk>.attached` in the `disks` folder makes the helper use
+the real disk of that name, and only if it is an attached disk image. That is how
+the macOS mount is tested.
 
-- `diskutil` and real block devices
-- the ownership checks on the installed files
-- the sudoers rule
+The driver opens a real disk only as root, so the end of `tests/helper.sh` runs
+the installed helper on a throwaway image. It says `NOT RUN` when the installed
+copy is not the one in the repo. Install, then run it again.
+
+The ownership checks on the installed files are not covered.

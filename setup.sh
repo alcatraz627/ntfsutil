@@ -28,12 +28,13 @@ jget() { printf '%s' "$1" | jq -r "$2 // empty" 2>/dev/null; }
 # (successfully or by refusing with a message), 1 when the caller should use
 # the direct path instead.
 helper_mount() {
-  local id="$1" mode="$2" accept_risk="$3" vol_name="$4"
+  local id="$1" mode="$2" accept_risk="$3" vol_name="$4" accept_dirty="$5"
   local hfacts hserial hout hcode=0 hargs hmp hactual
   hfacts="$(helper facts "$id")" || die "The helper could not read $id: $(jget "$hfacts" .message)"
   hserial="$(jget "$hfacts" .serial)"
   hargs=(mount "$id" "$hserial" "$mode")
   [ "$accept_risk" = true ] && hargs+=(--accept-risk)
+  [ "$accept_dirty" = true ] && hargs+=(--accept-dirty)
   hout="$(helper "${hargs[@]}")" || hcode=$?
   if [ "$hcode" -eq 0 ]; then
     hmp="$(jget "$hout" .mount_point)"; hactual="$(jget "$hout" .mode_actual)"
@@ -47,6 +48,10 @@ helper_mount() {
   if [ "$hcode" -eq 22 ]; then
     die "REFUSED: $(jget "$hout" .message)
     Check it on Windows with chkdsk if it matters. To write anyway: ntfsutil mount $id --rw --accept-risk"
+  fi
+  if [ "$hcode" -eq 24 ] && [ "$accept_dirty" != true ]; then
+    die "REFUSED: $(jget "$hout" .message)
+    Clear it on Windows with chkdsk if it matters. To write anyway: ntfsutil mount $id --rw --accept-dirty"
   fi
   die "REFUSED: $(jget "$hout" .message)"
 }

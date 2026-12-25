@@ -117,7 +117,7 @@ if jq -e '.driver_sha256 | length == 64' "$COPY/state/driver-proof.json" >/dev/n
 else
   fail "selftest wrote a receipt"
 fi
-out="$("$N" 2>&1)"; expect "bare ntfsutil points at the next command" "ntfsutil rw" "$out"
+out="$("$N" 2>&1)"; expect "bare ntfsutil points at the next command" "read-write with: ntfsutil " "$out"
 
 printf '\n%d passed, %d failed\n' "$PASS" "$FAIL"
 printf 'Not covered here: a real read-write mount and unmount of a block device (needs a password: selftest.sh --full),\n'

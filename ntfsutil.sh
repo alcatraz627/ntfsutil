@@ -397,7 +397,7 @@ cmd_status() {
 # ── mount ────────────────────────────────────────────────────────────────
 
 cmd_mount() {
-  local id="" mountpoint="" mode="ro" force=false dry=false accept_risk=false
+  local id="" mountpoint="" mode="ro" force=false dry=false accept_risk=false accept_dirty=false
   local positional=()
   while [ $# -gt 0 ]; do
     case "$1" in
@@ -406,6 +406,7 @@ cmd_mount() {
       -f|--force) force=true ;;
       -n|--dry-run) dry=true ;;
       --accept-risk) accept_risk=true ;;
+      --accept-dirty) accept_dirty=true ;;
       -h|--help) usage_mount; exit 0 ;;
       -*) die "Unknown option: $1" ;;
       *) positional+=("$1") ;;
@@ -548,7 +549,7 @@ cmd_mount() {
   # the same refusals the app gets. A disk image and a mount point chosen by
   # hand stay on the direct path below, which the helper does not offer.
   if [ "$bus_protocol" != "Disk Image" ] && [ -z "${positional[1]:-}" ] && helper_usable; then
-    helper_mount "$id" "$mode" "$accept_risk" "$vol_name"
+    helper_mount "$id" "$mode" "$accept_risk" "$vol_name" "$accept_dirty"
     return 0
   fi
 
@@ -752,6 +753,8 @@ cmd_overview() {
   fi
   if [ "$count" -ne 1 ]; then
     cmd_status
+    echo
+    note "Mount one read-write with: ntfsutil mount <identifier> --rw"
     return 0
   fi
   local id; id="$(echo "$list" | jq -r '.[0].identifier')"
@@ -769,7 +772,7 @@ cmd_overview() {
 
 # ── help ─────────────────────────────────────────────────────────────────
 
-usage_mount()   { echo "Usage: ntfsutil mount <identifier> [mountpoint] [--ro|--rw] [-n] [-f] [--accept-risk]"; }
+usage_mount()   { echo "Usage: ntfsutil mount <identifier> [mountpoint] [--ro|--rw] [-n] [-f] [--accept-risk] [--accept-dirty]"; }
 usage_unmount() { echo "Usage: ntfsutil unmount <identifier|mountpoint>|--all [-f]"; }
 
 usage() {

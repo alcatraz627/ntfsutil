@@ -86,7 +86,8 @@ run `chkdsk` on Windows.
 |---|---|
 | Plugged in, rule is read and write, all healthy | Mounted for writing at `~/ntfs-<label>`. |
 | A drive never seen before | Read-only, and you are asked once. |
-| Windows hibernated, dirty flag set, or unreadable | Read-only, with the reason and the fix. |
+| Windows hibernated, or unreadable | Read-only, with the reason and the fix. |
+| Windows asks for a check | Read-only until you decide. Mount for writing anyway is kept for that drive, and a quick check runs before every mount. |
 | Last write session never closed | Read-only until you decide. |
 | macOS is still using the drive (a Finder window, a preview) | Left as it was. "Mount for writing" tries again. |
 | `~/ntfs-<label>` already holds files | Never mounted over. A second folder name is used and you are told. |

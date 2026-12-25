@@ -2,6 +2,19 @@
 
 Newest first. Versions match `VERSION` and the GitHub release tags.
 
+## 1.8.0 (2026-12-26)
+
+Run `ntfsutil install-helper` once after updating. The part that runs as root changed.
+
+### Fixed
+- A drive that macOS has mounted can be read and mounted for writing. macOS mounts every NTFS drive as it is plugged in, and that kept NTFSUtil out, so no plugged-in drive ever worked. It said the drive could not be examined and blamed the cable.
+- Quick check works on a drive macOS has mounted.
+- A refused mount gives the drive back to macOS.
+- A drive that could not be read says what macOS answered, in Activity.
+
+### Added
+- A drive Windows marked for a check can be mounted for writing anyway, after a question. The choice is kept for that drive. A quick check runs before every such mount, and damage is still refused.
+
 ## 1.7.1 (2026-12-25)
 
 ### Changed

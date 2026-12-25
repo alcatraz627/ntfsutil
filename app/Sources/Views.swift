@@ -30,7 +30,7 @@ extension Drive {
             switch b {
             case .heldByOwner, .paused: return ("Read-only", .quiet, nil)
             case .awaitingAnswer: return ("Choose a rule", .caution, "questionmark.circle.fill")
-            case .unclosedSession, .driverStopped, .mountFailed, .unreadable: return ("Read-only", .bad, nil)
+            case .unclosedSession, .driverStopped, .mountFailed, .unreadable, .damaged: return ("Read-only", .bad, nil)
             default: return ("Read-only", .caution, nil)
             }
         }
@@ -78,8 +78,8 @@ extension Drive {
     var mountOffer: (title: String, risky: Bool)? {
         guard case .readOnly(let b) = phase, !isBusy else { return nil }
         switch b {
-        case .unclosedSession, .driverStopped: return ("Mount for writing anyway", true)
-        case .hibernated, .dirty, .writeProtected, .unreadable, .setupMissing, .setupOutdated,
+        case .unclosedSession, .driverStopped, .dirty: return ("Mount for writing anyway", true)
+        case .hibernated, .damaged, .writeProtected, .unreadable, .notAllowed, .setupMissing, .setupOutdated,
              .driverUnproven, .fuseMissing, .fuseUnsafe, .twinMounted, .awaitingAnswer:
             return nil
         default: return ("Mount for writing", false)
@@ -88,7 +88,7 @@ extension Drive {
 
     var offersQuickCheck: Bool {
         guard case .readOnly(let b) = phase, !isBusy, let b else { return false }
-        return [.unclosedSession, .driverStopped, .dirty, .hibernated].contains(b)
+        return [.unclosedSession, .driverStopped, .dirty, .damaged, .hibernated].contains(b)
     }
 }
 
@@ -174,7 +174,7 @@ struct DriveActions: View {
 
     var body: some View {
         let id = drive.id
-        let asks = drive.blocker == .awaitingAnswer, again = drive.blocker == .unreadable, offer = drive.mountOffer
+        let asks = drive.blocker == .awaitingAnswer, again = [.unreadable, .notAllowed].contains(drive.blocker), offer = drive.mountOffer
         // Eject is the main action unless the drive has something of its own to ask for.
         let ejectLeads = !asks && !again && !drive.offersQuickCheck && offer == nil
         Flow(spacing: sc(6)) {
@@ -191,6 +191,11 @@ struct DriveActions: View {
             if drive.offersQuickCheck {
                 KitButton(title: "Quick check", symbol: "stethoscope", help: "Read-only look, not a full check", shade: true) { run { await co.quickCheck(id) } }
             }
+            if drive.blocker == .notAllowed {
+                KitButton(title: "Open System Settings", symbol: "gear", help: "The Full Disk Access list", shade: true) {
+                    NSWorkspace.shared.open(URL(string: "x-apple.systempreferences:com.apple.preference.security?Privacy_AllFiles")!)
+                }
+            }
             if again {
                 KitButton(title: "Try again", symbol: "arrow.clockwise", help: "Read the drive again", shade: true) { run { await co.lookAgain(id) } }
             }
@@ -204,7 +209,7 @@ struct DriveActions: View {
                 KitButton(title: compact ? "Finder" : "Show in Finder", symbol: "folder", help: "Open the drive's folder") { co.reveal(id) }
             }
             if let offer, offer.risky {
-                KitButton(title: offer.title, symbol: "exclamationmark.triangle", role: .bad, help: "Write to a drive whose last session never closed") { confirmRisk = true }
+                KitButton(title: offer.title, symbol: "exclamationmark.triangle", role: .bad, help: drive.blocker == .dirty ? "Write to a drive Windows wants to check" : "Write to a drive whose last session never closed") { confirmRisk = true }
             }
             // Offered only once an ordinary unmount has failed or the drive
             // has stopped answering, never as a first choice.
@@ -219,7 +224,9 @@ struct DriveActions: View {
             Button("Mount for writing anyway", role: .destructive) { run { await co.mountForWriting(id, acceptRisk: true) } }
             Button("Cancel", role: .cancel) {}
         } message: {
-            Text("Its last write session never closed, so some files may be incomplete. Writing more can make that worse. Checking it on Windows first is the safe choice.")
+            Text(drive.blocker == .dirty
+                 ? "Windows marked it as needing a check. If something on it is damaged, writing can make that worse. Checking it on Windows first is the safe choice. A quick check runs before every mount."
+                 : "Its last write session never closed, so some files may be incomplete. Writing more can make that worse. Checking it on Windows first is the safe choice.")
         }
         .confirmationDialog("Force unmount \(drive.facts.displayName)?", isPresented: $confirmForce, titleVisibility: .visible) {
             Button("Force unmount", role: .destructive) { run { await co.unmount(id, force: true) } }

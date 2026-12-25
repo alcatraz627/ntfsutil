@@ -18,6 +18,9 @@ struct SavedState: Codable, Equatable {
     var held: Set<String> = []
     /// Drives the app unmounted before sleep, to mount again on wake.
     var resumeOnWake: Set<String> = []
+    /// Drives the owner chose to write to although Windows asks for a check.
+    /// Kept so the choice is made once, not at every plug-in.
+    var dirtyAccepted: Set<String> = []
     var paused = false
     var defaultRule: Rule = .ask
     /// Off unless a test turns it on.
@@ -34,6 +37,7 @@ struct SavedState: Codable, Equatable {
         labels = try c.decodeIfPresent([String: String].self, forKey: .labels) ?? [:]
         held = try c.decodeIfPresent(Set<String>.self, forKey: .held) ?? []
         resumeOnWake = try c.decodeIfPresent(Set<String>.self, forKey: .resumeOnWake) ?? []
+        dirtyAccepted = try c.decodeIfPresent(Set<String>.self, forKey: .dirtyAccepted) ?? []
         paused = try c.decodeIfPresent(Bool.self, forKey: .paused) ?? false
         defaultRule = try c.decodeIfPresent(Rule.self, forKey: .defaultRule) ?? .ask
         allowImages = try c.decodeIfPresent(Bool.self, forKey: .allowImages) ?? false

@@ -32,6 +32,7 @@ cleanup() {
   local m
   for m in "$D"/mnt/*; do [ -d "$m" ] && umount -f "$m" >/dev/null 2>&1; done
   pkill -9 -f "ntfs-3g $D/" >/dev/null 2>&1
+  [ -n "${REAL_ID:-}" ] && hdiutil detach "/dev/$REAL_ID" -force >/dev/null 2>&1
   rm -rf "$D"
 }
 trap cleanup EXIT
@@ -48,7 +49,7 @@ h() { "$H" "$@" 2>/dev/null; }
 kill_driver() { pkill -9 -f "ntfs-3g $D/disks/$1.img" >/dev/null 2>&1; sleep 1; }
 
 # ── setup and receipt ────────────────────────────────────────────────────
-r="$(h version)";             is "version answers" "$r" '.code == 0 and .version == "1"'
+r="$(h version)";             is "version answers" "$r" '.code == 0 and .version == "2"'
 is "no receipt yet, so not proven" "$r" '.proven == false'
 mkdisk disk90s1 Alpha
 S1="$(serial disk90s1)"
@@ -127,6 +128,9 @@ S7="$(serial disk97s1)"
 "$B/ntfsfix" "$D/disks/disk97s1.img" >/dev/null 2>&1   # on a throwaway image: this is how the dirty flag gets set
 r="$(h probe disk97s1 "$S7")";    is "probe reads the dirty flag" "$r" '.code == 0 and .dirty == true'
 r="$(h mount disk97s1 "$S7" rw)"; is "a dirty volume is refused (24)" "$r" '.code == 24'
+r="$(h mount disk97s1 "$S7" rw --accept-risk)"; is "accepting an unclosed session does not accept that (24)" "$r" '.code == 24'
+r="$(h mount disk97s1 "$S7" rw --accept-dirty)"; is "accepted by the owner, it mounts for writing" "$r" '.code == 0 and .mode_actual == "rw"'
+h unmount disk97s1 "$S7" >/dev/null
 r="$(h check disk97s1 "$S7")";    is "check reports dirty even though the quick check passes" "$r" '.dirty == true and .quick_check == "ok"'
 
 # ── unreadable ───────────────────────────────────────────────────────────
@@ -134,7 +138,7 @@ mkdisk disk98s1 Broken
 S8="$(serial disk98s1)"
 dd if=/dev/urandom of="$D/disks/disk98s1.img" bs=1m seek=1 count=40 conv=notrunc status=none
 r="$(h probe disk98s1 "$S8")";    is "a volume that cannot be read (23)" "$r" '.code == 23'
-r="$(h mount disk98s1 "$S8" rw)"; is "and it is refused for writing (23)" "$r" '.code == 23'
+r="$(h mount disk98s1 "$S8" rw --accept-dirty)"; is "and it is refused for writing (23), whatever is accepted" "$r" '.code == 23'
 
 # ── a pull, a power cut, a crash ─────────────────────────────────────────
 r="$(h mount disk90s1 "$S1" rw)"; is "mount for the pull test" "$r" '.code == 0 and .mode_actual == "rw"'
@@ -249,7 +253,78 @@ cp "$D/driver-proof.bak" "$D/driver-proof"
 # ── check on a healthy volume ────────────────────────────────────────────
 r="$(h check disk99s1 "$S9")"; is "check on a clean volume" "$r" '.code == 0 and .dirty == false and .quick_check == "ok"'
 
+# ── a real disk that macOS has mounted ───────────────────────────────────
+# Everything above uses image files, which any number of programs can open. A
+# drive that is plugged in is different: macOS mounts it read-only at once, and
+# from then on its block device answers "Resource busy". So this attaches an
+# image as a disk, lets macOS mount it, and goes through the same steps.
+REAL_ID=""
+attach() {
+  REAL_ID="$(hdiutil attach -imagekey diskimage-class=CRawDiskImage "$1" 2>/dev/null | awk '{print $1; exit}')"
+  REAL_ID="${REAL_ID#/dev/}"
+  : > "$D/disks/$REAL_ID.attached"
+  local i=0; while ! native_up && [ "$i" -lt 50 ]; do sleep 0.2; i=$((i + 1)); done
+}
+native_up() { mount | grep -q "^/dev/$REAL_ID on /Volumes/.*read-only"; }
+detach() { hdiutil detach "/dev/$REAL_ID" >/dev/null 2>&1; rm -f "$D/disks/$REAL_ID.attached"; REAL_ID=""; }
+
+kept_by_macos() { native_up && pass "attached: $1" || fail "attached: $1" "$(mount | grep "$REAL_ID")"; }
+
+mkdisk disk80s1 NTFSUTILTEST
+IMG="$D/disks/disk80s1.img"; SR="$(serial disk80s1)"
+dd if=/dev/urandom of="$D/payload" bs=1m count=8 status=none
+r="$(h mount disk80s1 "$SR" rw)"; cp "$D/payload" "$(printf '%s' "$r" | jq -r .mount_point)/payload"
+h unmount disk80s1 "$SR" >/dev/null
+attach "$IMG"
+kept_by_macos "macOS mounts it read-only by itself"
+dd if="/dev/$REAL_ID" bs=512 count=1 of=/dev/null 2>/dev/null && fail "attached: its block device is held, the case this is about" || pass "attached: its block device is held, the case this is about"
+r="$(h facts "$REAL_ID")"; is "attached: facts reads the drive while macOS has it" "$r" ".code == 0 and .ntfs == true and .serial == \"$SR\" and .read_error == \"\" and .native_mount_point != \"\""
+kept_by_macos "and leaves the macOS mount alone"
+r="$(h check "$REAL_ID" "$SR")"; is "attached: a quick check works" "$r" '.code == 0 and .dirty == false and .quick_check == "ok"'
+kept_by_macos "and macOS has the drive back afterwards"
+exec 9< "/Volumes/NTFSUTILTEST/payload"
+r="$(h mount "$REAL_ID" "$SR" rw --allow-image)"; is "attached: a file open on it stops the switch (14)" "$r" '.code == 14'
+exec 9<&-
+kept_by_macos "and it stays mounted by macOS"
+# The driver opens a real disk only for root, so here it gets as far as that.
+r="$(h mount "$REAL_ID" "$SR" rw --allow-image)"; is "attached: without root the driver is reached and refuses (16)" "$r" '.code == 16'
+kept_by_macos "and macOS has the drive back after a failed start"
+detach
+"$B/ntfsfix" "$IMG" >/dev/null 2>&1   # sets the dirty flag on the throwaway image
+attach "$IMG"
+before="$(shasum "$IMG")"
+r="$(h mount "$REAL_ID" "$SR" rw --allow-image)"; is "attached: flagged dirty is refused (24), with the flag itself" "$r" '.code == 24 and (.flags | startswith("0x0001"))'
+kept_by_macos "and macOS has the drive back after the refusal"
+r="$(h check "$REAL_ID" "$SR")"; is "attached: check reports the flag too" "$r" '.dirty == true and .quick_check == "ok"'
+[ "$(shasum "$IMG")" = "$before" ] && pass "attached: refusing and checking changed no byte" || fail "attached: refusing and checking changed no byte"
+detach
+: > "$D/disks/disk0s1.attached"
+r="$(h facts disk0s1)"; is "development mode cannot be pointed at a real drive (17)" "$r" '.code == 17'
+
+# ── the same disk, through the installed helper as root ──────────────────
+# The whole of what plugging in a drive does, with no stand-in anywhere.
+INSTALLED=/Library/PrivilegedHelperTools/ntfsutil/ntfsutil-root
+root() { sudo -n "$INSTALLED" "$@" 2>/dev/null; }
+ROOT_RAN=no
+if cmp -s "$H" "$INSTALLED"; then
+  ROOT_RAN=yes
+  dd if=/dev/zero of="$IMG" bs=1m count=64 status=none
+  "$B/mkntfs" -F -Q -L NTFSUTILTEST "$IMG" >/dev/null 2>&1; SR="$(serial disk80s1)"
+  attach "$IMG"
+  kept_by_macos "as root: macOS has it first"
+  r="$(root facts "$REAL_ID")"; is "as root: facts reads it" "$r" ".ntfs == true and .serial == \"$SR\""
+  r="$(root mount "$REAL_ID" "$SR" rw --allow-image)"; is "as root: it mounts for writing" "$r" '.code == 0 and .mode_actual == "rw"'
+  MPR="$(printf '%s' "$r" | jq -r .mount_point)"
+  native_up && fail "as root: the macOS mount is gone while it is writable" || pass "as root: the macOS mount is gone while it is writable"
+  cp "$D/payload" "$MPR/payload" && pass "as root: 8 MB can be written" || fail "as root: 8 MB can be written"
+  r="$(root facts "$REAL_ID")"; is "as root: facts while writable" "$r" ".serial == \"$SR\" and .driver_running == true and .mode_actual == \"rw\" and .session_open == true"
+  r="$(root unmount "$REAL_ID" "$SR")"; is "as root: it closes cleanly" "$r" '.code == 0 and .session_closed == true'
+  diskutil mount "$REAL_ID" >/dev/null 2>&1
+  cmp -s "$D/payload" "/Volumes/NTFSUTILTEST/payload" && pass "as root: macOS's own driver reads the same bytes back" || fail "as root: macOS's own driver reads the same bytes back"
+  detach
+fi
+
 printf '\n%d passed, %d failed\n' "$PASS" "$FAIL"
-printf 'Not covered here: running as root, a real block device, diskutil, the sudoers rule,\n'
-printf 'the ownership checks on the installed files, and an unclean Windows journal.\n'
+[ "$ROOT_RAN" = yes ] || printf 'NOT RUN: the installed helper as root, because it is not this version. Run install-helper, then this again.\n'
+printf 'Not covered here: the ownership checks on the installed files, and an unclean Windows journal.\n'
 [ "$FAIL" -eq 0 ]

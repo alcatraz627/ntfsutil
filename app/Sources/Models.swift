@@ -61,6 +61,8 @@ enum Blocker: String, Codable, Equatable {
     case fuseUnsafe
     case unclosedSession
     case unreadable
+    case notAllowed
+    case damaged
     case twinMounted
     case writeProtected
     case hibernated
@@ -83,7 +85,9 @@ enum Blocker: String, Codable, Equatable {
         case .fuseMissing: return "FUSE-T is not installed."
         case .fuseUnsafe: return "FUSE-T files can be changed by other accounts."
         case .unclosedSession: return "Its last write session never closed."
-        case .unreadable: return "The drive could not be examined, so it is treated as unsafe to write to."
+        case .unreadable: return "The drive could not be read."
+        case .notAllowed: return "macOS has not allowed NTFSUtil to read this drive."
+        case .damaged: return "The quick structure check found problems."
         case .twinMounted: return "A drive with the same serial number is open for writing."
         case .writeProtected: return "The drive reports itself write-protected."
         case .hibernated: return "Windows did not shut down fully on this drive."
@@ -108,7 +112,9 @@ enum Blocker: String, Codable, Equatable {
         case .fuseMissing: return "Read-only until FUSE-T is installed"
         case .fuseUnsafe: return "Read-only until FUSE-T is reinstalled"
         case .unclosedSession: return "Read-only, its last write session never closed"
-        case .unreadable: return "Read-only, the drive could not be examined"
+        case .unreadable: return "Read-only, the drive could not be read"
+        case .notAllowed: return "Read-only until macOS allows NTFSUtil to read it"
+        case .damaged: return "Read-only, the quick check found problems"
         case .twinMounted: return "Read-only, a clone is open for writing"
         case .writeProtected: return "Read-only, the drive is write-protected"
         case .hibernated: return "Read-only, Windows left it hibernated"
@@ -132,11 +138,13 @@ enum Blocker: String, Codable, Equatable {
         case .fuseMissing: return "Install FUSE-T from fuse-t.org, then run the self-test."
         case .fuseUnsafe: return "Reinstall FUSE-T so its files belong to the system."
         case .unclosedSession: return "Check it with chkdsk on Windows, or mount it for writing anyway. A quick check is offered here."
-        case .unreadable: return "Try another cable or port. If it persists, check the drive on Windows."
+        case .unreadable: return "Unplug it, plug it back in and try again."
+        case .notAllowed: return "Turn on NTFSUtil under Full Disk Access, then try again."
+        case .damaged: return "Run chkdsk on Windows. This app never repairs a drive."
         case .twinMounted: return "Eject the other drive first. Only one of the pair can be open for writing at a time."
         case .writeProtected: return "Look for a lock switch on the drive or its enclosure."
         case .hibernated: return "Start Windows with this drive attached and choose Shut down. Restart and Sleep leave it locked."
-        case .dirty: return "Attach it to Windows and let it finish its check. This app never repairs a drive."
+        case .dirty: return "Run chkdsk on Windows to clear it, or mount it for writing anyway."
         case .nativeBusy: return "Close Finder windows and previews on the drive, then choose Mount for writing."
         case .mountFailed: return "Unplug the drive, plug it back in and try again. The Activity tab has the driver's own message."
         case .mountPointUnusable: return "Move or rename the folder named in the Activity tab."
@@ -243,6 +251,9 @@ struct HelperReply: Codable, Equatable {
     var librariesSafe: Bool? = nil
     var sessions: [OpenSession]? = nil
     var nativeMountPoint: String? = nil
+    /// Why the drive could not be read, in macOS's words, and as a word to branch on.
+    var readError: String? = nil
+    var readWhy: String? = nil
 
     var ok: Bool { code == 0 }
 
@@ -276,6 +287,8 @@ struct HelperReply: Codable, Equatable {
         librariesSafe = try c.decodeIfPresent(Bool.self, forKey: .librariesSafe)
         sessions = try c.decodeIfPresent([OpenSession].self, forKey: .sessions)
         nativeMountPoint = try c.decodeIfPresent(String.self, forKey: .nativeMountPoint)
+        readError = try c.decodeIfPresent(String.self, forKey: .readError)
+        readWhy = try c.decodeIfPresent(String.self, forKey: .readWhy)
     }
 
     init(code: Int, message: String = "", mountPoint: String? = nil, modeActual: String? = nil, reason: String? = nil) {
@@ -296,6 +309,8 @@ struct HelperReply: Codable, Equatable {
         case quickCheck = "quick_check"
         case librariesSafe = "libraries_safe"
         case nativeMountPoint = "native_mount_point"
+        case readError = "read_error"
+        case readWhy = "read_why"
         case mountPoint = "mount_point"
         case modeActual = "mode_actual"
         case driverSHA = "driver_sha256"

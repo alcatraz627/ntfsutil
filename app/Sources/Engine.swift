@@ -54,6 +54,8 @@ struct Situation: Equatable {
     var held = false
     /// The helper has a write session for this drive that never closed.
     var sessionOpen = false
+    /// Why the helper could not read the drive, when it could not.
+    var cannotRead = Blocker.unreadable
     var setup = SetupState.ready
     /// Disk images are only handled when a test turns this on.
     var allowImages = false
@@ -69,7 +71,7 @@ enum Decision: Equatable {
 
 enum Engine {
     /// The helper version this app was built to talk to.
-    static let helperVersion = "1"
+    static let helperVersion = "2"
 
     static func decide(_ s: Situation) -> Decision {
         if s.facts.isInternal { return .leaveAlone }
@@ -79,7 +81,7 @@ enum Engine {
             // A click overrides the rule, the pause and a manual hold. It does
             // not override anything that protects the drive.
             if let b = s.setup.blocker { return .readOnly(b) }
-            if s.facts.serial == nil { return .readOnly(.unreadable) }
+            if s.facts.serial == nil { return .readOnly(s.cannotRead) }
             if !s.facts.isWritableMedia { return .readOnly(.writeProtected) }
             if s.sessionOpen && !acceptRisk { return .readOnly(.unclosedSession) }
             return .mountForWriting
@@ -87,7 +89,7 @@ enum Engine {
 
         // A rule belongs to a serial number, so with none there is nothing to
         // ask about: an answer could not be kept.
-        if s.facts.serial == nil { return .readOnly(s.setup.blocker ?? .unreadable) }
+        if s.facts.serial == nil { return .readOnly(s.setup.blocker ?? s.cannotRead) }
         switch s.rule {
         case .ignore: return .leaveAlone
         case .readOnly: return .readOnly(nil)
@@ -118,7 +120,8 @@ enum Engine {
         case HelperCode.unsafeLibrary: return .readOnly(.fuseUnsafe)
         case HelperCode.mountPointUnusable: return .readOnly(.mountPointUnusable)
         case HelperCode.unclosedSession: return .readOnly(.unclosedSession)
-        case HelperCode.probeFailed: return .readOnly(.unreadable)
+        case HelperCode.probeFailed: return .readOnly(unread(r))
+        case HelperCode.checkFoundProblems: return .readOnly(.damaged)
         case HelperCode.dirty: return .readOnly(.dirty)
         case HelperCode.hibernated: return .readOnly(.hibernated)
         case HelperCode.twinMounted: return .readOnly(.twinMounted)
@@ -126,6 +129,9 @@ enum Engine {
         default: return .readOnly(.mountFailed)
         }
     }
+
+    /// Which of the two "could not read it" reasons a helper answer means.
+    static func unread(_ r: HelperReply?) -> Blocker { r?.readWhy == "denied" ? .notAllowed : .unreadable }
 
     /// Was the drive in a state where vanishing means a write session was cut off?
     static func vanishingIsAPull(_ phase: Phase) -> Bool {
@@ -203,6 +209,7 @@ func probeEngine() -> [String] {
     eq("unclosed write session at app start (after a power cut): read-only", sit(.readWrite, .appStart) { $0.sessionOpen = true }, .readOnly(.unclosedSession))
     eq("write-protected: read-only", sit(.readWrite, .plug) { $0.facts.isWritableMedia = false }, .readOnly(.writeProtected))
     eq("serial unreadable: read-only", sit(.readWrite, .plug) { $0.facts.serial = nil }, .readOnly(.unreadable))
+    eq("macOS refused the read: says that, not that the drive is at fault", sit(.ask, .plug) { $0.facts.serial = nil; $0.cannotRead = .notAllowed }, .readOnly(.notAllowed))
     eq("serial unreadable, no rule: no question whose answer could not be kept", sit(.ask, .plug) { $0.facts.serial = nil }, .readOnly(.unreadable))
     eq("serial unreadable because setup is missing: says so", sit(.ask, .plug) { $0.facts.serial = nil; $0.setup = SetupState() }, .readOnly(.setupMissing))
     eq("unmounted by hand, app restarts: stays unmounted", sit(.readWrite, .appStart) { $0.held = true }, .readOnly(.heldByOwner))
@@ -228,6 +235,8 @@ func probeEngine() -> [String] {
     check("code 24 is a dirty volume", reply(24) == .readOnly(.dirty))
     check("code 25 is a hibernated volume", reply(25) == .readOnly(.hibernated))
     check("code 23 is an unreadable volume", reply(23) == .readOnly(.unreadable))
+    check("code 23 with macOS refusing is a permission, not the drive", Engine.phase(afterMount: { var r = HelperReply(code: 23); r.readWhy = "denied"; return r }()) == .readOnly(.notAllowed))
+    check("code 30 on a mount is a damaged volume", reply(30) == .readOnly(.damaged))
     check("code 22 is an unclosed session", reply(22) == .readOnly(.unclosedSession))
     check("code 27 is a clone already open for writing", reply(27) == .readOnly(.twinMounted))
     check("code 14 is macOS still using the drive", reply(14) == .readOnly(.nativeBusy))

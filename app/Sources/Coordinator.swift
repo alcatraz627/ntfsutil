@@ -177,7 +177,7 @@ final class Coordinator: ObservableObject {
     /// After setup changes, drives that were only waiting on setup get another look.
     func reconsiderBlocked() async {
         for d in drives {
-            guard let b = d.blocker, [.setupMissing, .setupOutdated, .driverUnproven, .fuseMissing, .fuseUnsafe, .unreadable].contains(b) else { continue }
+            guard let b = d.blocker, [.setupMissing, .setupOutdated, .driverUnproven, .fuseMissing, .fuseUnsafe, .unreadable, .notAllowed].contains(b) else { continue }
             await diskAppeared(d.facts, trigger: .appStart)
         }
     }
@@ -242,7 +242,7 @@ final class Coordinator: ObservableObject {
 
         let situation = Situation(facts: facts, rule: rule, trigger: trigger, paused: paused,
                                   held: facts.serial.map { store.state.held.contains($0) } ?? false,
-                                  sessionOpen: drive.sessionOpen, setup: setup, allowImages: allowImages)
+                                  sessionOpen: drive.sessionOpen, cannotRead: Engine.unread(held), setup: setup, allowImages: allowImages)
         switch Engine.decide(situation) {
         case .leaveAlone:
             remove(facts.diskID)
@@ -251,7 +251,8 @@ final class Coordinator: ObservableObject {
             let had = drives.first { $0.id == facts.diskID }?.blocker
             put(drive)
             if let blocker, blocker != had {
-                log(Engine.needsOwner(blocker) ? .caution : .info, facts.displayName, "Left read-only. \(blocker.sentence)")
+                let said = (held?.readError).flatMap { $0.isEmpty ? nil : " macOS said: \($0)." } ?? ""
+                log(Engine.needsOwner(blocker) ? .caution : .info, facts.displayName, "Left read-only. \(blocker.sentence)\(said)")
                 if trigger == .plug, Engine.needsOwner(blocker) {
                     notify("\(facts.displayName) is read-only", blocker.sentence)
                 }
@@ -270,7 +271,8 @@ final class Coordinator: ObservableObject {
     func mountForWriting(_ id: String, acceptRisk: Bool = false) async {
         guard let d = drive(id), !d.isBusy else { return }
         if let s = d.facts.serial { store.update { $0.held.remove(s) } }
-        await diskAppeared(d.facts, trigger: .manual(acceptRisk: acceptRisk))
+        if acceptRisk, d.blocker == .dirty, let s = d.facts.serial { store.update { $0.dirtyAccepted.insert(s) } }
+        await diskAppeared(d.facts, trigger: .manual(acceptRisk: acceptRisk && d.blocker != .dirty))
     }
 
     private func performMount(_ id: String, acceptRisk: Bool) async {
@@ -284,6 +286,7 @@ final class Coordinator: ObservableObject {
         var args = ["mount", id, serial, "rw"]
         if d.facts.isDiskImage { args.append("--allow-image") }
         if acceptRisk { args.append("--accept-risk") }
+        if store.state.dirtyAccepted.contains(serial) { args.append("--accept-dirty") }
         let r = await mounter.call(args, timeout: Self.mountLimit)
         end(id)
 
@@ -654,7 +657,7 @@ final class Coordinator: ObservableObject {
     }
 
     func forget(serial: String) {
-        store.update { $0.rules[serial] = nil; $0.labels[serial] = nil; $0.held.remove(serial) }
+        store.update { $0.rules[serial] = nil; $0.labels[serial] = nil; $0.held.remove(serial); $0.dirtyAccepted.remove(serial) }
         for d in attached(serial) { mark(d.id) { $0.rule = store.rule(for: serial) } }
         publishKnown()
     }
