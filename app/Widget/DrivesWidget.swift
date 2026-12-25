@@ -49,6 +49,19 @@ private struct Blocks: View {
     }
 }
 
+extension WidgetBrand {
+    /// A drive's block map, as in Settings.
+    static let app = WidgetBrand(name: "NTFSUtil", tint: Color(red: 0.95, green: 0.60, blue: 0.20)) { c, size in
+        for row in 0..<3 {
+            for column in 0..<13 {
+                let lit = (row * 7 + column * 5) % 11 < 6
+                let block = CGRect(x: size.width - 10 - Double(column) * 11, y: 3 + Double(row) * 11, width: 8, height: 8)
+                c.fill(Path(roundedRect: block, cornerRadius: 1.8), with: .color(lit ? .orange.opacity(0.7) : .primary.opacity(0.14)))
+            }
+        }
+    }
+}
+
 struct DrivesView: View {
     let family: WidgetFamily
     let entry: DrivesEntry
@@ -74,7 +87,7 @@ struct DrivesView: View {
                 note("externaldrive.badge.questionmark", "NTFSUtil is not running")
             }
         }
-        .containerBackground(.fill.tertiary, for: .widget)
+        .widget(of: .app)
     }
 
     private func note(_ symbol: String, _ text: String) -> some View {

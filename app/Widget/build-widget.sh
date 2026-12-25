@@ -13,6 +13,7 @@ W_ID=io.github.alcatraz627.ntfsutil.widget
 W_NAME=NTFSUtil
 W_VERSION="$(tr -d '[:space:]' < "$ROOT/../VERSION")"
 W_WORK="$ROOT/build"
+W_ICON="$ROOT/AppIcon.icns"
 W_READS=("/Library/Application Support/ntfsutil/widget/" "/Library/Application Support/sys-monitor/shared/")
 W_INTENTS=()
 W_SOURCES=("$ROOT/Widget/DrivesWidget.swift" "$ROOT/Sources/DriveState.swift" "$ROOT/Vendor/ClaudeMacWidget/WidgetParts.swift" "$ROOT/Vendor/ClaudeMacKit/AppCost.swift")

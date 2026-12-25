@@ -2,6 +2,12 @@
 
 Newest first. Versions match `VERSION` and the GitHub release tags.
 
+## 1.7.1 (2026-12-25)
+
+### Changed
+- The desktop widget says whose it is: the app's icon in its top right corner, the app's colour behind it, and its name in the last line.
+- A long drive name on the widget takes two lines before it is cut.
+
 ## 1.7.0 (2026-12-24)
 
 ### Fixed
